@@ -1062,15 +1062,16 @@ jobs:
       ACCEPTED_BASE_SHA: 238a6c43a7daa75ae0d8a51065374de94692fcef
       ACCEPTED_BASE_TREE: 74aedb8b8ecc75868d72ccfb48049a31921bab1e
       ACCEPTED_BASE_WORKFLOW_BLOB: 769426414560781d171d1fbb95e5610e8684f5d1
-      ACCEPTED_PARENT_SHA: e7e6d0551e5d7d1bf1d4645e095cf23cced8385f
-      ACCEPTED_PARENT_TREE: f201c5eceedea440fb6deed51122c69e173dc501
-      ACCEPTED_PARENT_WORKFLOW_BLOB: bc378b8643bc6722e6c142b3622be1894eeeb3a0
+      ACCEPTED_PARENT_SHA: 9fc2ec3206a3cd99bd3ff8dfbc33250e84f39666
+      ACCEPTED_PARENT_TREE: f25fde3dbd69b3a7425466d988ca8f8324926d8b
+      ACCEPTED_PARENT_WORKFLOW_BLOB: f82fd10f047b2344dc16ea6332841444c60fcacb
+      ACCEPTED_PARENT_HELPER_BLOB: bb83aa1839d8a7fbe9b2724ef16e91291e8bbbf1
       ACCEPTED_API_BLOB: c1ad19f43b16e92a5ac2ad54b2965d47ef9554e6
       ACCEPTED_INVENTORY_DIAGNOSTICS_BLOB: 3762e4a4cbe189263fcf9fea3e7ceff9fdf981f2
       ACCEPTED_SUMMARY_BLOB: 0f989bfe7ab52be4f0c6fdac89f94abd030bf9c6
       ACCEPTED_TEST_INVENTORY_DIAGNOSTICS_BLOB: f438c324e7b3ef3ad64ffb74e05fc5738db5a93c
       ACCEPTED_TEST_SUMMARY_BLOB: 498105e68112faade6ea7785f6cf2c3d83ac142a
-      DIAGNOSTIC_HELPER_BLOB: bb83aa1839d8a7fbe9b2724ef16e91291e8bbbf1
+      DIAGNOSTIC_HELPER_BLOB: 4fbfde2d86c4c8a73bf699f7c0735e23e6230128
       ACCEPTED_UNCHANGED_CORE_BLOB: 1fdbaff3f8e68612c21079391e8be2d1dd2e7309
       ACCEPTED_UNCHANGED_READINESS_BLOB: b7051517115f03b50f6de7344bf31b9e8cc7da5b
       ACCEPTED_UNCHANGED_REQUIREMENTS_BLOB: b801b66111cb4f6374e402575d142994f7f18a79
@@ -1079,6 +1080,8 @@ jobs:
       ACCEPTED_UNCHANGED_TESTS_CONFTEST_BLOB: 984b1179eff6b01dd8e890004472de684f72e408
       EXPECTED_BASELINE_TEST_CASES: '306'
       EXPECTED_BASELINE_NODE_ID_SHA256: 3f8eb8650123798fb5c807594b51aa69a1e135dc4a2d90e9daa336881d6cd5b4
+      EXPECTED_REFERENCE_BASELINE_TEST_CASES: '294'
+      EXPECTED_REFERENCE_BASELINE_NODE_ID_SHA256: f9eb354c599a3fd401278fbf4dde5c5e4df3929a0956a374a9df01471df1537d
       EXPECTED_TEST_CASES: '309'
       HISTORICAL_READINESS_COMMIT: f0a423142e6ccb499ba483fe769b8cfcb8e88b30
       HISTORICAL_READINESS_TREE: 6aab6dd6cb39d5feeebf6cf1f47a9e6f07309fd5
@@ -1105,12 +1108,13 @@ jobs:
           test "$(git rev-parse "$ACCEPTED_PARENT_SHA^{commit}")" = "$ACCEPTED_PARENT_SHA"
           test "$(git rev-parse "$ACCEPTED_PARENT_SHA^{tree}")" = "$ACCEPTED_PARENT_TREE"
           test "$(git rev-parse "$ACCEPTED_PARENT_SHA:.github/workflows/offline-verification.yml")" = "$ACCEPTED_PARENT_WORKFLOW_BLOB"
+          test "$(git rev-parse "$ACCEPTED_PARENT_SHA:scripts/pr18_collection_diagnostic.py")" = "$ACCEPTED_PARENT_HELPER_BLOB"
           actual_head="$(git rev-parse HEAD)"
           test "$actual_head" = "$EXPECTED_HEAD_SHA"
           test "$(git rev-list --parents -n 1 HEAD | awk '{print NF - 1}')" -eq 1
           test "$(git rev-parse HEAD^)" = "$ACCEPTED_PARENT_SHA"
           immediate_paths="$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)"
-          expected_immediate_paths=$'.github/workflows/offline-verification.yml'
+          expected_immediate_paths=$'.github/workflows/offline-verification.yml\nscripts/pr18_collection_diagnostic.py'
           test "$immediate_paths" = "$expected_immediate_paths"
           check_base_blob() {
             local expected="$1" path="$2" actual
@@ -1222,10 +1226,15 @@ jobs:
           diagnostic_root="$RUNNER_TEMP/futureeval-pr19-collection-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           mkdir -p "$empty_home" "$temp_root"
           mkdir "$diagnostic_root"
-          printf '{"status":"started","schema_version":1,"head_sha":"%s","base_sha":"%s","collection_only":true,"test_bodies_run":false}\n' "$EXPECTED_HEAD_SHA" "$EXPECTED_BASE_SHA" > "$diagnostic_root/started.json.tmp"
+          reference_root="$diagnostic_root/reference-main"
+          test ! -e "$reference_root"
+          git worktree add --detach "$reference_root" "$ACCEPTED_BASE_SHA" >/dev/null 2>&1
+          test "$(git -C "$reference_root" rev-parse HEAD)" = "$ACCEPTED_BASE_SHA"
+          test "$(git -C "$reference_root" rev-parse "HEAD^{tree}")" = "$ACCEPTED_BASE_TREE"
+          printf '{"status":"started","schema_version":2,"head_sha":"%s","base_sha":"%s","collection_only":true,"test_bodies_run":false}\n' "$EXPECTED_HEAD_SHA" "$EXPECTED_BASE_SHA" > "$diagnostic_root/started.json.tmp"
           mv "$diagnostic_root/started.json.tmp" "$diagnostic_root/started.json"
           set +e
-          cat scripts/pr18_collection_diagnostic.py | env -i PATH="$PATH" HOME="$empty_home" TMPDIR="$temp_root" LANG=C.UTF-8 PYTHONUTF8=1 LITELLM_LOCAL_MODEL_COST_MAP=True EXPECTED_TEST_CASES="$EXPECTED_TEST_CASES" EXPECTED_BASELINE_TEST_CASES="$EXPECTED_BASELINE_TEST_CASES" EXPECTED_BASELINE_NODE_ID_SHA256="$EXPECTED_BASELINE_NODE_ID_SHA256" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" DIAGNOSTIC_ROOT="$diagnostic_root" DIAGNOSTIC_TAG="futureeval-inventory-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" EXPECTED_HEAD_SHA="$EXPECTED_HEAD_SHA" EXPECTED_BASE_SHA="$EXPECTED_BASE_SHA" python - >/dev/null 2>&1
+          cat scripts/pr18_collection_diagnostic.py | env -i PATH="$PATH" HOME="$empty_home" TMPDIR="$temp_root" LANG=C.UTF-8 PYTHONUTF8=1 LITELLM_LOCAL_MODEL_COST_MAP=True EXPECTED_TEST_CASES="$EXPECTED_TEST_CASES" EXPECTED_BASELINE_TEST_CASES="$EXPECTED_BASELINE_TEST_CASES" EXPECTED_BASELINE_NODE_ID_SHA256="$EXPECTED_BASELINE_NODE_ID_SHA256" EXPECTED_REFERENCE_BASELINE_TEST_CASES="$EXPECTED_REFERENCE_BASELINE_TEST_CASES" EXPECTED_REFERENCE_BASELINE_NODE_ID_SHA256="$EXPECTED_REFERENCE_BASELINE_NODE_ID_SHA256" REFERENCE_ROOT="$reference_root" REFERENCE_COMMIT_SHA="$ACCEPTED_BASE_SHA" REFERENCE_TREE_SHA="$ACCEPTED_BASE_TREE" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" DIAGNOSTIC_ROOT="$diagnostic_root" DIAGNOSTIC_TAG="futureeval-inventory-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" EXPECTED_HEAD_SHA="$EXPECTED_HEAD_SHA" EXPECTED_BASE_SHA="$EXPECTED_BASE_SHA" python - >/dev/null 2>&1
           collection_exit=$?
           set -e
           echo "exit_code=$collection_exit" >> "$GITHUB_OUTPUT"
@@ -1245,6 +1254,7 @@ jobs:
           import os
           import pathlib
           import re
+          import subprocess
           import time
 
           root = pathlib.Path(os.environ["DIAGNOSTIC_ROOT"])
@@ -1263,10 +1273,20 @@ jobs:
               "pytest", "socket", "tempfile", "tests", "none", "other",
           }
           result = {
-              "schema_version": 1,
+              "schema_version": 2,
               "status": "terminal_result_missing",
               "head_sha": None,
               "base_sha": None,
+              "python_version": None,
+              "pytest_version": None,
+              "runtime_versions_pinned": False,
+              "reference_collection": {
+                  "status": "unavailable",
+                  "counts": {"reference": None, "candidate_baseline": None, "expected_additions": None, "reconstructed": None},
+                  "digests": {"reference_baseline_sha256": None, "candidate_baseline_sha256": None, "candidate_without_additions_sha256": None},
+                  "checks": {},
+              },
+              "reference_workspace_cleanup": False,
               "collection_only": True,
               "test_bodies_run": False,
               "raw_output_retained": False,
@@ -1342,9 +1362,14 @@ jobs:
                               for name in ("loopback", "new_outbound_ipv4")
                           },
                       }
+                  python_version = child.get("python_version")
+                  pytest_version = child.get("pytest_version")
+                  result["python_version"] = python_version if isinstance(python_version, str) and re.fullmatch(r"3\.12\.[0-9]+", python_version) else None
+                  result["pytest_version"] = pytest_version if pytest_version == "9.1.1" else None
+                  result["runtime_versions_pinned"] = result["python_version"] is not None and result["pytest_version"] == "9.1.1"
                   c = child.get("collection") if isinstance(child.get("collection"), dict) else {}
                   allowed_checks = {
-                      "baseline_count", "baseline_digest", "new_id_set", "total_count",
+                      "baseline_count", "baseline_digest", "expected_12_additions", "new_id_set", "total_count",
                       "unique_ids", "casefold_collisions", "path_scope",
                   }
                   counts = c.get("counts") if isinstance(c.get("counts"), dict) else {}
@@ -1357,6 +1382,7 @@ jobs:
                           for key in ("baseline", "new", "total")
                       },
                       "checks": {key: checks.get(key) for key in allowed_checks if type(checks.get(key)) is bool},
+                      "baseline_digest": c.get("baseline_digest") if isinstance(c.get("baseline_digest"), str) and re.fullmatch(r"[0-9a-f]{64}", c.get("baseline_digest")) else None,
                       "exit_code": c.get("exit_code") if type(c.get("exit_code")) is int else None,
                       "failure_category": c.get("failure_category") if c.get("failure_category") in {
                           "pytest_initial_conftest_import", "pytest_configuration", "collection_identity",
@@ -1378,6 +1404,17 @@ jobs:
                           if c.get("normalized_top_level_module") in safe_top_modules
                           else ("other" if c.get("normalized_top_level_module") else None),
                   }
+                  ref = child.get("reference_collection") if isinstance(child.get("reference_collection"), dict) else {}
+                  ref_counts = ref.get("counts") if isinstance(ref.get("counts"), dict) else {}
+                  ref_digests = ref.get("digests") if isinstance(ref.get("digests"), dict) else {}
+                  ref_checks = ref.get("checks") if isinstance(ref.get("checks"), dict) else {}
+                  allowed_ref_checks = {"reference_count", "reference_unique", "reference_digest", "addition_set", "candidate_baseline_count", "exact_reconstruction", "path_scope", "runtime_versions", "reference_identity"}
+                  result["reference_collection"] = {
+                      "status": ref.get("status") if ref.get("status") in {"passed", "failed", "unavailable", "not_run"} else "unavailable",
+                      "counts": {key: ref_counts.get(key) if type(ref_counts.get(key)) is int and ref_counts[key] >= 0 else None for key in ("reference", "candidate_baseline", "expected_additions", "reconstructed")},
+                      "digests": {key: ref_digests.get(key) if isinstance(ref_digests.get(key), str) and re.fullmatch(r"[0-9a-f]{64}", ref_digests.get(key)) else None for key in ("reference_baseline_sha256", "candidate_baseline_sha256", "candidate_without_additions_sha256")},
+                      "checks": {key: ref_checks.get(key) for key in allowed_ref_checks if type(ref_checks.get(key)) is bool},
+                  }
           except (OSError, ValueError, TypeError):
               pass
           exit_text = os.environ.get("COLLECTION_EXIT_CODE", "")
@@ -1386,6 +1423,23 @@ jobs:
           result["step_outcome"] = step_outcome if step_outcome in {
               "success", "failure", "cancelled", "skipped"
           } else "unknown"
+          reference_root = root / "reference-main"
+          try:
+              resolved_root = root.resolve(strict=True)
+              resolved_reference = reference_root.resolve(strict=False)
+              if resolved_reference.parent != resolved_root or reference_root.is_symlink():
+                  raise RuntimeError("reference workspace path changed")
+              if reference_root.exists():
+                  removed = subprocess.run(["git", "worktree", "remove", "--force", str(resolved_reference)], capture_output=True, text=True, check=False)
+                  if removed.returncode != 0:
+                      raise RuntimeError("reference worktree removal failed")
+              listed = subprocess.run(["git", "worktree", "list", "--porcelain"], capture_output=True, text=True, check=False)
+              if listed.returncode != 0:
+                  raise RuntimeError("worktree cleanup readback failed")
+              registered_paths = {line[9:] for line in listed.stdout.splitlines() if line.startswith("worktree ")}
+              result["reference_workspace_cleanup"] = not reference_root.exists() and str(resolved_reference) not in registered_paths
+          except (OSError, RuntimeError):
+              result["reference_workspace_cleanup"] = False
           result["ended_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
           temp = root / "terminal.json.tmp"
           final = root / "terminal.json"
@@ -1398,6 +1452,8 @@ jobs:
           with pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
               summary.write("\nPR19 sanitized collection terminal record\n")
               summary.write(json.dumps(result, sort_keys=True) + "\n")
+          if result["reference_workspace_cleanup"] is not True:
+              raise SystemExit("reference workspace cleanup was not verified")
           PY
       - name: Run complete offline verifier without credentials
         shell: bash

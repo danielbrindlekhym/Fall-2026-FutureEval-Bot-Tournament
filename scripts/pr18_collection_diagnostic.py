@@ -39,6 +39,13 @@ SAFE_TOP_LEVEL_MODULES = {
     "pytest", "socket", "tempfile", "tests", "none", "other",
 }
 
+EXPECTED_BASELINE_ADDITIONS = frozenset(('tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_complete_feed_requires_terminal_page_and_successful_discovery', 'tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_every_invalid_continuation_fails_closed_after_one_page', 'tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_exact_operation_binding_and_unknown_fallback', 'tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_failed_diagnostic_persistence_does_not_mask_primary_error', 'tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_invalid_post_telemetry_failure_preserves_metadata_error_and_subtype', 'tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_metadata_and_state_write_failures_are_distinct', 'tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_page_30_terminal_and_multi_page_contiguous_feed_complete_at_existing_cap', 'tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_page_30_valid_continuation_fails_without_request_31', 'tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_read_only_operational_summary_emits_only_bound_diagnostic_schema', 'tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_rejected_continuation_never_reaches_discovery', 'tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_request_failures_map_to_fixed_transport_and_http_enums', 'tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_schema_enum_null_bounds_and_complete_semantics'))
+REFERENCE_BASELINE_DIGEST = "f9eb354c599a3fd401278fbf4dde5c5e4df3929a0956a374a9df01471df1537d"
+REFERENCE_BASELINE_COUNT = 294
+REFERENCE_BASE_COMMIT = "238a6c43a7daa75ae0d8a51065374de94692fcef"
+REFERENCE_BASE_TREE = "74aedb8b8ecc75868d72ccfb48049a31921bab1e"
+EXPECTED_REFERENCE_PYTEST = "9.1.1"
+
 
 def atomic_json(path, value):
     temp_path = path.with_suffix(path.suffix + ".tmp")
@@ -314,6 +321,8 @@ def preflight():
     return checks, firewall_diagnostics
 
 
+candidate_baseline_ids = []
+
 def collection_result():
     expected_new = {
         "tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_filter_mismatch_shape_distinguishes_structure_without_values",
@@ -335,6 +344,7 @@ def collection_result():
         "collection_hook_reached": False,
         "counts": {"baseline": None, "new": None, "total": None},
         "checks": {},
+        "baseline_digest": None,
         "exit_code": None,
         "failure_category": None,
         "failure_stage": None,
@@ -397,10 +407,13 @@ def collection_result():
             }
             baseline = [nodeid for nodeid in nodeids if nodeid not in expected_new]
             baseline_digest = hashlib.sha256(("\n".join(sorted(baseline)) + "\n").encode()).hexdigest()
+            candidate_baseline_ids[:] = baseline
             checks = {
                 "baseline_count": len(baseline) == 306 and len(set(baseline)) == 306
                 and len(baseline) == int(os.environ["EXPECTED_BASELINE_TEST_CASES"]),
                 "baseline_digest": baseline_digest == os.environ["EXPECTED_BASELINE_NODE_ID_SHA256"],
+                "expected_12_additions": len(EXPECTED_BASELINE_ADDITIONS) == 12 and EXPECTED_BASELINE_ADDITIONS.isdisjoint(expected_new)
+                and set(baseline).intersection(EXPECTED_BASELINE_ADDITIONS) == EXPECTED_BASELINE_ADDITIONS,
                 "new_id_set": len(expected_new) == 3 and actual_new == expected_new,
                 "total_count": len(nodeids) == int(os.environ["EXPECTED_TEST_CASES"])
                 and len(counts) == len(nodeids),
@@ -410,6 +423,7 @@ def collection_result():
             }
             record["checks"] = checks
             record["counts"] = {"baseline": len(baseline), "new": len(actual_new), "total": len(nodeids)}
+            record["baseline_digest"] = baseline_digest
             if not all(checks.values()):
                 record["failure_category"] = "collection_identity"
                 record["failure_stage"] = "collection_finish"
@@ -450,9 +464,119 @@ def collection_result():
         record["exception_source"] = "exit_code_only"
     return record, code
 
+def empty_reference_collection(status="not_run"):
+    return {
+        "status": status,
+        "counts": {"reference": None, "candidate_baseline": len(candidate_baseline_ids),
+                   "expected_additions": len(EXPECTED_BASELINE_ADDITIONS), "reconstructed": None},
+        "digests": {"reference_baseline_sha256": None, "candidate_baseline_sha256": None,
+                    "candidate_without_additions_sha256": None},
+        "checks": {name: False for name in (
+            "reference_count", "reference_unique", "reference_digest", "addition_set",
+            "candidate_baseline_count", "exact_reconstruction", "path_scope", "runtime_versions", "reference_identity",
+        )},
+    }
+
+
+def reference_collection_result():
+    result = empty_reference_collection("unavailable")
+    try:
+        root = DIAG_ROOT.resolve(strict=True)
+        reference_root = pathlib.Path(os.environ["REFERENCE_ROOT"]).resolve(strict=True)
+        if reference_root.parent != root or reference_root.name != "reference-main" or pathlib.Path(os.environ["REFERENCE_ROOT"]).is_symlink():
+            return result
+        expected_digest = os.environ.get("EXPECTED_REFERENCE_BASELINE_NODE_ID_SHA256", "")
+        expected_count = os.environ.get("EXPECTED_REFERENCE_BASELINE_TEST_CASES", "")
+        if expected_digest != REFERENCE_BASELINE_DIGEST or expected_count != str(REFERENCE_BASELINE_COUNT):
+            return result
+        git_identity = subprocess.run(
+            ["git", "-C", str(reference_root), "rev-parse", "HEAD", "HEAD^{tree}"],
+            env={"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", str(root))},
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        actual_identity = git_identity.stdout.splitlines() if git_identity.returncode == 0 else []
+        reference_identity = actual_identity == [REFERENCE_BASE_COMMIT, REFERENCE_BASE_TREE]
+        child_code = r'''import contextlib, io, json, sys
+import importlib.metadata
+import pytest
+captured = {"nodeids": None, "hook": False}
+class Collector:
+    def pytest_collection_finish(self, session):
+        captured["hook"] = True
+        captured["nodeids"] = [item.nodeid for item in session.items]
+stdout = io.StringIO()
+stderr = io.StringIO()
+code = None
+try:
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        code = int(pytest.main(["tests", "--collect-only", "-q"], plugins=[Collector()]))
+except BaseException:
+    pass
+payload = {
+    "hook": captured["hook"],
+    "exit_code": code if type(code) is int else None,
+    "nodeids": captured["nodeids"] if isinstance(captured["nodeids"], list) else [],
+    "python_version": sys.version.split()[0],
+    "pytest_version": importlib.metadata.version("pytest"),
+}
+sys.stdout.write(json.dumps(payload, sort_keys=True) + "\n")
+'''
+        safe_env = {
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": os.environ.get("HOME", str(root)),
+            "TMPDIR": os.environ.get("TMPDIR", str(root)),
+            "LANG": "C.UTF-8",
+            "PYTHONUTF8": "1",
+            "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+        }
+        completed = subprocess.run(
+            [sys.executable, "-c", child_code], cwd=str(reference_root), env=safe_env,
+            capture_output=True, text=True, timeout=120, check=False,
+        )
+        payload = json.loads(completed.stdout) if completed.returncode == 0 else {}
+        ids = payload.get("nodeids") if isinstance(payload, dict) else None
+        if not isinstance(ids, list) or any(not isinstance(x, str) for x in ids):
+            return result
+        unique = set(ids)
+        reference_digest = hashlib.sha256(("\n".join(sorted(ids)) + "\n").encode()).hexdigest()
+        candidate_list = candidate_baseline_ids
+        candidate_set = set(candidate_list)
+        expected_set = EXPECTED_BASELINE_ADDITIONS
+        observed_additions = candidate_set.intersection(expected_set)
+        candidate_remainder = candidate_set - expected_set
+        remainder_digest = hashlib.sha256(("\n".join(sorted(candidate_remainder)) + "\n").encode()).hexdigest()
+        candidate_digest = hashlib.sha256(("\n".join(sorted(candidate_set)) + "\n").encode()).hexdigest()
+        checks = {
+            "reference_count": payload.get("hook") is True and payload.get("exit_code") == 0 and len(ids) == REFERENCE_BASELINE_COUNT,
+            "reference_unique": len(unique) == len(ids),
+            "reference_digest": reference_digest == expected_digest,
+            "addition_set": len(expected_set) == 12 and observed_additions == expected_set,
+            "candidate_baseline_count": len(candidate_set) == 306 and len(candidate_set) == len(candidate_list),
+            "exact_reconstruction": len(candidate_remainder) == REFERENCE_BASELINE_COUNT and candidate_remainder == unique and remainder_digest == reference_digest,
+            "path_scope": all(x.startswith("tests/") for x in ids + candidate_list),
+            "reference_identity": reference_identity
+                and os.environ.get("REFERENCE_COMMIT_SHA") == REFERENCE_BASE_COMMIT
+                and os.environ.get("REFERENCE_TREE_SHA") == REFERENCE_BASE_TREE,
+            "runtime_versions": payload.get("python_version") == sys.version.split()[0]
+                and payload.get("pytest_version") == EXPECTED_REFERENCE_PYTEST
+                and re.fullmatch(r"3\.12\.[0-9]+", sys.version.split()[0]) is not None
+                and importlib.metadata.version("pytest") == EXPECTED_REFERENCE_PYTEST,
+        }
+        return {
+            "status": "passed" if all(checks.values()) else "failed",
+            "counts": {"reference": len(ids), "candidate_baseline": len(candidate_set),
+                       "expected_additions": len(expected_set), "reconstructed": len(candidate_remainder)},
+            "digests": {"reference_baseline_sha256": reference_digest,
+                        "candidate_baseline_sha256": candidate_digest,
+                        "candidate_without_additions_sha256": remainder_digest},
+            "checks": checks,
+        }
+    except BaseException:
+        return result
+
 
 record = {
-    "schema_version": 1,
+    "schema_version": 2,
     "head_sha": os.environ.get("EXPECTED_HEAD_SHA", ""),
     "base_sha": os.environ.get("EXPECTED_BASE_SHA", ""),
     "python_version": sys.version.split()[0],
@@ -463,6 +587,7 @@ record = {
     "preflight": {},
     "firewall_diagnostics": empty_firewall_diagnostics(),
     "collection": {},
+    "reference_collection": empty_reference_collection(),
     "status": "started",
 }
 atomic_json(DIAG_ROOT / "started-child.json", record)
@@ -487,7 +612,11 @@ try:
     else:
         result, exit_code = collection_result()
         record["collection"] = result
-        record["status"] = "collection_passed" if exit_code == 0 and all(result["checks"].values()) else "collection_failed"
+        record["reference_collection"] = reference_collection_result()
+        reference_ok = record["reference_collection"].get("status") == "passed"
+        if not reference_ok:
+            exit_code = 1
+        record["status"] = "collection_passed" if exit_code == 0 and all(result["checks"].values()) and reference_ok else "collection_failed"
 except BaseException as exc:
     cls = type(exc)
     record["status"] = "diagnostic_error"
