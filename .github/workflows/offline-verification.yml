@@ -1047,8 +1047,8 @@ jobs:
           remove_owned_rule ip6tables "${tag}-v6-established" -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "${tag}-v6-established" -j ACCEPT
           remove_owned_rule ip6tables "${tag}-v6-reject" -m comment --comment "${tag}-v6-reject" -j REJECT
 
-  verify-inventory-diagnostics-integration:
-    if: github.event_name == 'pull_request' && github.event.pull_request.number == 18 && github.head_ref == 'codex/inventory-diagnostics-integration-v1' && github.base_ref == 'main'
+  verify-postmerge-filter-shape:
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 19 && github.head_ref == 'codex/postmerge-filter-shape-v2' && github.base_ref == 'main'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -1057,34 +1057,26 @@ jobs:
       LITELLM_LOCAL_MODEL_COST_MAP: 'True'
       PYTHONUTF8: '1'
       EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      EXPECTED_PR_NUMBER: ${{ github.event.pull_request.number }}
       EXPECTED_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      ACCEPTED_BASE_SHA: 5ff31100aeb3dfb0be6ce5a2a7dfadb8837d7006
-      ACCEPTED_BASE_TREE: 3b568c035718fb63a830ad34a76e0ea6a6dbaa23
-      PUBLISHED_PR18_HEAD: 36738057a5d32916c595fbd92161d0dcc6a5de2e
-      CURRENT_PR18_HEAD: 3c581bde4abf359f3db84bcafc8dff377390bafc
-      CURRENT_PR18_TREE: e47a1de1847d6e621213fb47bb7835746849aabe
-      CURRENT_PR18_WORKFLOW_BLOB: 4972aa0c24d9aa23273f99ee3d6805abf48f5edb
-      CURRENT_PR18_HELPER_BLOB: 75eb4e01e6ce11ca6d5dcd794ac4cfdeee5c4acb
-      CURRENT_PR18_TEST_INVENTORY_BLOB: 07efe6aa7cb8df73a617bfdb13202126aa394fac
-      CURRENT_PR18_PAGINATION_INTEGRATION_BLOB: 323f8560693623eadbca7c9d4e9aae29cfc538c6
-      EXPECTED_TEST_INVENTORY_BLOB: 465a944d02c2ed96b8917a9604255cd74dbd25cb
-      EXPECTED_PAGINATION_INTEGRATION_BLOB: dbe92a832935fa79360d77dfd457f1768d4e822a
-      DIAGNOSTIC_HELPER_BLOB: 75eb4e01e6ce11ca6d5dcd794ac4cfdeee5c4acb
-      ACCEPTED_BASE_WORKFLOW_BLOB: d12c5f9430a59b35221016399958e9d98280f582
-      ACCEPTED_API_BLOB: f2a3664d53f823fd78971e9cca9ade7fbff51219
-      ACCEPTED_MAIN_BLOB: 8b07e5e4cd9dd1183cc340ea3a88659a472a803b
-      ACCEPTED_SUMMARY_BLOB: 99d56074ce20c939ffeb8a051645064a9d77e799
-      ACCEPTED_INVENTORY_DIAGNOSTICS_BLOB: 3077015d31108886748d97b0b5987aca9436bd34
-      ACCEPTED_TEST_INVENTORY_DIAGNOSTICS_BLOB: 3b8bfc366dfd3974482dc839badc5658573562d1
+      ACCEPTED_BASE_SHA: 238a6c43a7daa75ae0d8a51065374de94692fcef
+      ACCEPTED_BASE_TREE: 74aedb8b8ecc75868d72ccfb48049a31921bab1e
+      ACCEPTED_BASE_WORKFLOW_BLOB: 769426414560781d171d1fbb95e5610e8684f5d1
+      ACCEPTED_API_BLOB: c1ad19f43b16e92a5ac2ad54b2965d47ef9554e6
+      ACCEPTED_INVENTORY_DIAGNOSTICS_BLOB: 3762e4a4cbe189263fcf9fea3e7ceff9fdf981f2
+      ACCEPTED_SUMMARY_BLOB: 0f989bfe7ab52be4f0c6fdac89f94abd030bf9c6
+      ACCEPTED_TEST_INVENTORY_DIAGNOSTICS_BLOB: f438c324e7b3ef3ad64ffb74e05fc5738db5a93
+      ACCEPTED_TEST_SUMMARY_BLOB: 498105e68112faade6ea7785f6cf2c3d83ac142a
+      DIAGNOSTIC_HELPER_BLOB: bb83aa1839d8a7fbe9b2724ef16e91291e8bbbf1
       ACCEPTED_UNCHANGED_CORE_BLOB: 1fdbaff3f8e68612c21079391e8be2d1dd2e7309
       ACCEPTED_UNCHANGED_READINESS_BLOB: b7051517115f03b50f6de7344bf31b9e8cc7da5b
       ACCEPTED_UNCHANGED_REQUIREMENTS_BLOB: b801b66111cb4f6374e402575d142994f7f18a79
       ACCEPTED_UNCHANGED_CONFIG_BLOB: e2c4e8f990e74f816dd230e486eb229c5304acaa
       ACCEPTED_UNCHANGED_VERIFIER_BLOB: 6e13805047ca875879051a4d552380a787e03847
       ACCEPTED_UNCHANGED_TESTS_CONFTEST_BLOB: 984b1179eff6b01dd8e890004472de684f72e408
-      EXPECTED_BASELINE_TEST_CASES: '294'
-      EXPECTED_BASELINE_NODE_ID_SHA256: f9eb354c599a3fd401278fbf4dde5c5e4df3929a0956a374a9df01471df1537d
-      EXPECTED_TEST_CASES: '306'
+      EXPECTED_BASELINE_TEST_CASES: '306'
+      EXPECTED_BASELINE_NODE_ID_SHA256: 3f8eb8650123798fb5c807594b51aa69a1e135dc4a2d90e9daa336881d6cd5b4
+      EXPECTED_TEST_CASES: '309'
       HISTORICAL_READINESS_COMMIT: f0a423142e6ccb499ba483fe769b8cfcb8e88b30
       HISTORICAL_READINESS_TREE: 6aab6dd6cb39d5feeebf6cf1f47a9e6f07309fd5
     steps:
@@ -1095,62 +1087,52 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      - name: Fetch PR18 ancestry and assert exact helper and workflow correction delta
+      - name: Assert exact PR19 source, base, path, and blob identities
         shell: bash
         run: |
           set -euo pipefail
+          test "$EXPECTED_PR_NUMBER" = "19"
+          test "$GITHUB_HEAD_REF" = "codex/postmerge-filter-shape-v2"
           test "$GITHUB_BASE_REF" = "main"
           test "$EXPECTED_BASE_SHA" = "$ACCEPTED_BASE_SHA"
-          git fetch --no-tags --depth=2 origin "$PUBLISHED_PR18_HEAD"
-          test "$(git rev-parse "$PUBLISHED_PR18_HEAD^{commit}")" = "$PUBLISHED_PR18_HEAD"
-          test "$(git rev-parse "$PUBLISHED_PR18_HEAD^")" = "$ACCEPTED_BASE_SHA"
+          git fetch --no-tags --depth=1 origin "$ACCEPTED_BASE_SHA"
           test "$(git rev-parse "$ACCEPTED_BASE_SHA^{tree}")" = "$ACCEPTED_BASE_TREE"
           test "$(git rev-parse "$ACCEPTED_BASE_SHA:.github/workflows/offline-verification.yml")" = "$ACCEPTED_BASE_WORKFLOW_BLOB"
-          git fetch --no-tags --depth=2 origin "$CURRENT_PR18_HEAD"
-          test "$(git rev-parse "$CURRENT_PR18_HEAD^{commit}")" = "$CURRENT_PR18_HEAD"
-          test "$(git rev-parse "$CURRENT_PR18_HEAD^{tree}")" = "$CURRENT_PR18_TREE"
-          test "$(git rev-parse "$CURRENT_PR18_HEAD:.github/workflows/offline-verification.yml")" = "$CURRENT_PR18_WORKFLOW_BLOB"
-          test "$(git rev-parse "$CURRENT_PR18_HEAD:scripts/pr18_collection_diagnostic.py")" = "$CURRENT_PR18_HELPER_BLOB"
-          test "$(git rev-parse "$CURRENT_PR18_HEAD:scripts/pr18_collection_diagnostic.py")" = "$DIAGNOSTIC_HELPER_BLOB"
-          test "$(git rev-parse "$CURRENT_PR18_HEAD:tests/test_inventory.py")" = "$CURRENT_PR18_TEST_INVENTORY_BLOB"
-          test "$(git rev-parse "$CURRENT_PR18_HEAD:tests/test_pagination_inventory_integration.py")" = "$CURRENT_PR18_PAGINATION_INTEGRATION_BLOB"
           actual_head="$(git rev-parse HEAD)"
           test "$actual_head" = "$EXPECTED_HEAD_SHA"
           test "$(git rev-list --parents -n 1 HEAD | awk '{print NF - 1}')" -eq 1
-          test "$(git rev-parse HEAD^)" = "$CURRENT_PR18_HEAD"
-          changed_followup_paths="$(git diff-tree --no-commit-id --name-only -r HEAD^ HEAD | LC_ALL=C sort)"
-          expected_followup_paths=$'.github/workflows/offline-verification.yml\ntests/test_inventory.py\ntests/test_pagination_inventory_integration.py'
-          test "$changed_followup_paths" = "$expected_followup_paths"
-          check_blob() {
-            expected="$1"
-            path="$2"
-            actual="$(git rev-parse "HEAD:$path")"
-            if [[ "$actual" != "$expected" ]]; then
-              echo "Accepted blob mismatch for $path: $actual" >&2
-              exit 1
-            fi
+          test "$(git rev-parse HEAD^)" = "$ACCEPTED_BASE_SHA"
+          check_base_blob() {
+            local expected="$1" path="$2" actual
+            actual="$(git rev-parse "$ACCEPTED_BASE_SHA:$path")"
+            test "$actual" = "$expected" || { echo "Accepted base blob mismatch: $path" >&2; exit 1; }
           }
-          check_blob "$ACCEPTED_API_BLOB" futureeval_bot/api.py
-          check_blob "$ACCEPTED_MAIN_BLOB" futureeval_bot/__main__.py
-          check_blob "$ACCEPTED_SUMMARY_BLOB" futureeval_bot/operational_summary.py
-          check_blob "$ACCEPTED_INVENTORY_DIAGNOSTICS_BLOB" futureeval_bot/inventory_diagnostics.py
-          check_blob "$ACCEPTED_TEST_INVENTORY_DIAGNOSTICS_BLOB" tests/test_inventory_diagnostics.py
-          check_blob "$ACCEPTED_UNCHANGED_CORE_BLOB" futureeval_bot/core.py
-          check_blob "$ACCEPTED_UNCHANGED_READINESS_BLOB" futureeval_bot/readiness.py
-          check_blob "$ACCEPTED_UNCHANGED_REQUIREMENTS_BLOB" requirements.txt
-          check_blob "$ACCEPTED_UNCHANGED_CONFIG_BLOB" config.json
-          check_blob "$ACCEPTED_UNCHANGED_VERIFIER_BLOB" scripts/verify.py
-          check_blob "$ACCEPTED_UNCHANGED_TESTS_CONFTEST_BLOB" tests/conftest.py
-          check_blob "$EXPECTED_TEST_INVENTORY_BLOB" tests/test_inventory.py
-          check_blob "$EXPECTED_PAGINATION_INTEGRATION_BLOB" tests/test_pagination_inventory_integration.py
-          check_blob "$DIAGNOSTIC_HELPER_BLOB" scripts/pr18_collection_diagnostic.py
-          expected_correction_paths=$'.github/workflows/offline-verification.yml\nfutureeval_bot/__main__.py\nfutureeval_bot/operational_summary.py\nscripts/pr18_collection_diagnostic.py\ntests/test_inventory.py\ntests/test_inventory_diagnostics.py\ntests/test_operational_summary_pr15_ci.py\ntests/test_operational_summary_v2.py\ntests/test_pagination_inventory_integration.py'
-          actual_correction_paths="$(git diff --name-only "$PUBLISHED_PR18_HEAD" HEAD | LC_ALL=C sort)"
-          test "$actual_correction_paths" = "$expected_correction_paths"
-          expected_paths=$'.github/workflows/offline-verification.yml\nfutureeval_bot/__main__.py\nfutureeval_bot/api.py\nfutureeval_bot/inventory_diagnostics.py\nfutureeval_bot/operational_summary.py\nscripts/pr18_collection_diagnostic.py\ntests/test_inventory.py\ntests/test_inventory_diagnostics.py\ntests/test_operational_summary_pr15_ci.py\ntests/test_operational_summary_v2.py\ntests/test_pagination_inventory_integration.py'
+          check_head_blob() {
+            local expected="$1" path="$2" actual
+            actual="$(git rev-parse "HEAD:$path")"
+            test "$actual" = "$expected" || { echo "Accepted candidate blob mismatch: $path" >&2; exit 1; }
+          }
+          check_base_blob f2a3664d53f823fd78971e9cca9ade7fbff51219 futureeval_bot/api.py
+          check_base_blob 3077015d31108886748d97b0b5987aca9436bd34 futureeval_bot/inventory_diagnostics.py
+          check_base_blob 99d56074ce20c939ffeb8a051645064a9d77e799 futureeval_bot/operational_summary.py
+          check_base_blob 3b8bfc366dfd3974482dc839badc5658573562d1 tests/test_inventory_diagnostics.py
+          check_base_blob 92b7bae16955e410d12766dec5e95b7639da4b1a tests/test_operational_summary_pr15_ci.py
+          check_head_blob "$ACCEPTED_API_BLOB" futureeval_bot/api.py
+          check_head_blob "$ACCEPTED_INVENTORY_DIAGNOSTICS_BLOB" futureeval_bot/inventory_diagnostics.py
+          check_head_blob "$ACCEPTED_SUMMARY_BLOB" futureeval_bot/operational_summary.py
+          check_head_blob "$ACCEPTED_TEST_INVENTORY_DIAGNOSTICS_BLOB" tests/test_inventory_diagnostics.py
+          check_head_blob "$ACCEPTED_TEST_SUMMARY_BLOB" tests/test_operational_summary_pr15_ci.py
+          check_head_blob "$DIAGNOSTIC_HELPER_BLOB" scripts/pr18_collection_diagnostic.py
+          check_base_blob "$ACCEPTED_UNCHANGED_CORE_BLOB" futureeval_bot/core.py
+          check_base_blob "$ACCEPTED_UNCHANGED_READINESS_BLOB" futureeval_bot/readiness.py
+          check_base_blob "$ACCEPTED_UNCHANGED_REQUIREMENTS_BLOB" requirements.txt
+          check_base_blob "$ACCEPTED_UNCHANGED_CONFIG_BLOB" config.json
+          check_base_blob "$ACCEPTED_UNCHANGED_VERIFIER_BLOB" scripts/verify.py
+          check_base_blob "$ACCEPTED_UNCHANGED_TESTS_CONFTEST_BLOB" tests/conftest.py
+          expected_paths=$'.github/workflows/offline-verification.yml\nfutureeval_bot/api.py\nfutureeval_bot/inventory_diagnostics.py\nfutureeval_bot/operational_summary.py\nscripts/pr18_collection_diagnostic.py\ntests/test_inventory_diagnostics.py\ntests/test_operational_summary_pr15_ci.py'
           actual_paths="$(git diff --name-only "$ACCEPTED_BASE_SHA" HEAD | LC_ALL=C sort)"
           test "$actual_paths" = "$expected_paths"
-          printf 'Exact source base: %s\nBase tree: %s\n' "$ACCEPTED_BASE_SHA" "$ACCEPTED_BASE_TREE" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Exact accepted base: %s\nBase tree: %s\n' "$ACCEPTED_BASE_SHA" "$ACCEPTED_BASE_TREE" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up Python 3.12
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -1225,9 +1207,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          empty_home="$RUNNER_TEMP/futureeval-pr18-collection-home"
+          empty_home="$RUNNER_TEMP/futureeval-pr19-collection-home"
           temp_root="$empty_home/tmp"
-          diagnostic_root="$RUNNER_TEMP/futureeval-pr18-collection-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          diagnostic_root="$RUNNER_TEMP/futureeval-pr19-collection-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           mkdir -p "$empty_home" "$temp_root"
           mkdir "$diagnostic_root"
           printf '{"status":"started","schema_version":1,"head_sha":"%s","base_sha":"%s","collection_only":true,"test_bodies_run":false}\n' "$EXPECTED_HEAD_SHA" "$EXPECTED_BASE_SHA" > "$diagnostic_root/started.json.tmp"
@@ -1242,7 +1224,7 @@ jobs:
       - name: Persist sanitized collection terminal result
         if: always()
         env:
-          DIAGNOSTIC_ROOT: ${{ runner.temp }}/futureeval-pr18-collection-${{ github.run_id }}-${{ github.run_attempt }}
+          DIAGNOSTIC_ROOT: ${{ runner.temp }}/futureeval-pr19-collection-${{ github.run_id }}-${{ github.run_attempt }}
           COLLECTION_EXIT_CODE: ${{ steps.collect_identity.outputs.exit_code || '' }}
           COLLECTION_STEP_OUTCOME: ${{ steps.collect_identity.outcome || 'unknown' }}
         shell: bash
@@ -1404,7 +1386,7 @@ jobs:
           os.replace(temp, final)
           print(json.dumps(result, sort_keys=True))
           with pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
-              summary.write("\nPR18 sanitized collection terminal record\n")
+              summary.write("\nPR19 sanitized collection terminal record\n")
               summary.write(json.dumps(result, sort_keys=True) + "\n")
           PY
       - name: Run complete offline verifier without credentials
@@ -1443,7 +1425,7 @@ jobs:
           if report.get("config_fingerprint") != Config.load("config.json").fingerprint:
               raise SystemExit("configuration fingerprint does not match the exact checkout")
           if len(cases) != expected or type(report.get("test_count")) is not int or report["test_count"] != expected:
-              raise SystemExit("full-suite test count does not match 294 baseline plus 12 exact additions")
+              raise SystemExit("full-suite test count does not match 306 baseline plus 3 exact additions")
           if not isinstance(checks, list) or len(checks) != expected:
               raise SystemExit("report checks do not match the exact collected JUnit case count")
           if [item.get("name") if isinstance(item, dict) else None for item in checks] != [case.attrib.get("name") for case in cases]:

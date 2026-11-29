@@ -155,6 +155,92 @@ class InventoryDiagnosticsTests(unittest.TestCase):
                 self.assertEqual(caught.exception.items_received, 1)
                 self.assertEqual(len(remote.feed_pages), 1)
 
+    def test_filter_mismatch_shape_distinguishes_structure_without_values(self):
+        base = self._continuation(100)
+        cases = [
+            ("key", base.replace("with_cp=false", "extra=false"),
+             {"keys_equal": False, "key_multiplicities_equal": False,
+              "decoded_values_equal": False, "expected_pair_count": 5,
+              "actual_pair_count": 5, "pair_count_capped": False}),
+            ("multiplicity", base.replace("with_cp=false", "with_cp=false&with_cp=false"),
+             {"keys_equal": True, "key_multiplicities_equal": False,
+              "decoded_values_equal": False, "expected_pair_count": 5,
+              "actual_pair_count": 6, "pair_count_capped": False}),
+            ("decoded-value", base.replace("order_by=scheduled_close_time", "order_by=created_at"),
+             {"keys_equal": True, "key_multiplicities_equal": True,
+              "decoded_values_equal": False, "expected_pair_count": 5,
+              "actual_pair_count": 5, "pair_count_capped": False}),
+        ]
+        for name, next_url, expected_shape in cases:
+            with self.subTest(name=name):
+                remote = self._remote({"results": [{"question": {"type": "binary"}}], "next": next_url})
+                with self.assertRaises(FeedPaginationIncomplete) as caught:
+                    remote.posts(33121)
+                self.assertEqual(caught.exception.failure_subtype, "continuation_filter_mismatch")
+                self.assertEqual(caught.exception.filter_mismatch_shape, expected_shape)
+                self.assertEqual(remote.inventory_progress()["pages_completed"], 1)
+                self.assertEqual(remote.inventory_progress()["pagination_complete"], False)
+
+    def test_decoded_equivalent_filter_is_accepted_and_pair_counts_are_bounded(self):
+        encoded = self._continuation(1).replace(
+            "order_by=scheduled_close_time", "order_by=%73cheduled%5Fclose%5Ftime")
+        remote = self._remote({"results": [{"question": {"type": "binary"}}], "next": encoded})
+        calls = []
+        def request(method, path, **kwargs):
+            calls.append(kwargs["params"]["offset"])
+            return ({"results": [{"question": {"type": "binary"}}], "next": None}
+                    if kwargs["params"]["offset"] == 1 else
+                    {"results": [{"question": {"type": "binary"}}], "next": encoded})
+        remote.request = request
+        self.assertEqual(len(remote.posts(33121)), 2)
+        self.assertEqual(calls, [0, 1])
+
+        extra_pairs = "&".join(f"extra{i}=x" for i in range(65))
+        long_link = "https://www.metaculus.com/api/posts/?offset=100&" + extra_pairs
+        remote = self._remote({"results": [{"question": {"type": "binary"}}], "next": long_link})
+        with self.assertRaises(FeedPaginationIncomplete) as caught:
+            remote.posts(33121)
+        shape = caught.exception.filter_mismatch_shape
+        self.assertEqual(shape["expected_pair_count"], 5)
+        self.assertEqual(shape["actual_pair_count"], 64)
+        self.assertTrue(shape["pair_count_capped"])
+        self.assertEqual(set(shape), {
+            "keys_equal", "key_multiplicities_equal", "decoded_values_equal",
+            "expected_pair_count", "actual_pair_count", "pair_count_capped"})
+
+    def test_filter_mismatch_shape_is_persisted_and_summary_projection_is_fixed(self):
+        binding = {
+            "operation_id": "repo/123/1", "repository": "repo",
+            "workflow_path": ".github/workflows/forecast.yml", "workflow_run_id": "123",
+            "workflow_run_attempt": "1", "source_sha": "a" * 40,
+            "config_fingerprint": "0123456789abcdef", "started_at": "2026-11-18T00:00:00Z",
+        }
+        state = FakeState()
+        state.active_operation_id = binding["operation_id"]
+        state.db = SimpleNamespace(execute=lambda *args: SimpleNamespace(fetchone=lambda: {**binding, "status": "started"}))
+        remote = self._remote({"results": [{"question": {"type": "binary"}}],
+                               "next": self._continuation(100).replace(
+                                   "with_cp=false", "with_cp=true")})
+        diagnostics = InventoryDiagnostics(state)
+        with self.assertRaises(FeedPaginationIncomplete):
+            collect_inventory(remote, 33121, state, None, diagnostics, supported=lambda _: False,
+                              contract_factory=None, is_future=None, service_error=ServiceError,
+                              on_invalid_post=None)
+        saved = state.metadata["inventory_diagnostics:repo/123/1"]
+        projected = summary_diagnostics(saved, binding, "failed")
+        self.assertEqual(_summary_inventory_diagnostics(saved, binding, "failed"), projected)
+        self.assertEqual(projected["schema_version"], 2)
+        self.assertEqual(projected["failure_subtype"], "continuation_filter_mismatch")
+        self.assertEqual(projected["filter_mismatch_shape"]["keys_equal"], True)
+        self.assertEqual(projected["filter_mismatch_shape"]["key_multiplicities_equal"], True)
+        self.assertEqual(projected["filter_mismatch_shape"]["decoded_values_equal"], False)
+        self.assertIsNone(projected.get("operation_id"))
+        self.assertNotIn("with_cp", json.dumps(projected))
+        self.assertIsNone(validate_diagnostics({**projected, "filter_mismatch_shape": {
+            "keys_equal": "true", "key_multiplicities_equal": True,
+            "decoded_values_equal": False, "expected_pair_count": 5,
+            "actual_pair_count": 5, "pair_count_capped": False}}))
+
     def test_page_30_valid_continuation_fails_without_request_31(self):
         remote = Metaculus.__new__(Metaculus)
         remote.timeout = 25

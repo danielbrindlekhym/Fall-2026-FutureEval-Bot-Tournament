@@ -46,9 +46,14 @@ _STAGES = {
 
 # Keep the operational summary executable as a standalone file with no local
 # package imports. This projection mirrors the producer schema and fails closed.
-_DIAGNOSTIC_KEYS = {
+_DIAGNOSTIC_KEYS_V1 = {
     "schema_version", "status", "failure_subtype", "pagination_disposition",
     "pages_completed", "items_received", "last_page_items", "pagination_complete",
+}
+_DIAGNOSTIC_KEYS = _DIAGNOSTIC_KEYS_V1 | {"filter_mismatch_shape"}
+_FILTER_SHAPE_KEYS = {
+    "keys_equal", "key_multiplicities_equal", "decoded_values_equal",
+    "expected_pair_count", "actual_pair_count", "pair_count_capped",
 }
 _DIAGNOSTIC_FAILURES = {
     "none", "transport_timeout", "transport_connection", "transport_other", "http_auth",
@@ -70,16 +75,19 @@ _DIAGNOSTIC_BINDING_KEYS = {
     "workflow_run_attempt", "source_sha", "config_fingerprint", "started_at",
 }
 _UNKNOWN_DIAGNOSTICS = {
-    "schema_version": 1, "status": "unknown", "failure_subtype": "unknown",
+    "schema_version": 2, "status": "unknown", "failure_subtype": "unknown",
     "pagination_disposition": "unknown", "pages_completed": None,
     "items_received": None, "last_page_items": None, "pagination_complete": None,
+    "filter_mismatch_shape": None,
 }
 
 
 def _valid_diagnostics(value: object) -> dict | None:
-    if not isinstance(value, dict) or set(value) != _DIAGNOSTIC_KEYS:
+    if not isinstance(value, dict) or type(value.get("schema_version")) is not int:
         return None
-    if type(value.get("schema_version")) is not int or value["schema_version"] != 1:
+    version = value["schema_version"]
+    expected_keys = _DIAGNOSTIC_KEYS_V1 if version == 1 else _DIAGNOSTIC_KEYS if version == 2 else None
+    if expected_keys is None or set(value) != expected_keys:
         return None
     if value.get("status") not in {"complete", "failed", "partial", "unknown"}:
         return None
@@ -120,9 +128,27 @@ def _valid_diagnostics(value: object) -> dict | None:
         return None
     if complete is True and disposition != "terminal_no_next":
         return None
-    return {key: value[key] for key in (
+    shape = value.get("filter_mismatch_shape")
+    if version == 2:
+        if shape is not None:
+            if (not isinstance(shape, dict) or set(shape) != _FILTER_SHAPE_KEYS
+                    or any(type(shape.get(key)) is not bool for key in (
+                        "keys_equal", "key_multiplicities_equal", "decoded_values_equal", "pair_count_capped"))):
+                return None
+            expected_pairs, actual_pairs = shape.get("expected_pair_count"), shape.get("actual_pair_count")
+            if (type(expected_pairs) is not int or not 0 <= expected_pairs <= 64
+                    or type(actual_pairs) is not int or not 0 <= actual_pairs <= 64
+                    or (shape["pair_count_capped"] and expected_pairs != 64 and actual_pairs != 64)):
+                return None
+        if (subtype == "continuation_filter_mismatch") != (shape is not None):
+            return None
+    keys = (
         "schema_version", "status", "failure_subtype", "pagination_disposition",
-        "pages_completed", "items_received", "last_page_items", "pagination_complete")}
+        "pages_completed", "items_received", "last_page_items", "pagination_complete")
+    clean = {key: value[key] for key in keys}
+    if version == 2:
+        clean["filter_mismatch_shape"] = shape
+    return clean
 
 
 def _summary_inventory_diagnostics(raw: object, expected_binding: object, operation_status: object) -> dict:

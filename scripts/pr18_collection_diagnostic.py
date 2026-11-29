@@ -1,4 +1,4 @@
-"""PR18-only sanitized collection diagnostic, invoked as Python stdin from repo root."""
+"""PR19-only sanitized collection diagnostic, invoked as Python stdin from repo root."""
 
 import errno
 import hashlib
@@ -224,7 +224,7 @@ def preflight():
     )
     checks["effective_temp_matches_env"] = pathlib.Path(tempfile.gettempdir()).resolve() == tmp
     try:
-        fd, name = tempfile.mkstemp(prefix="pr18-preflight-", dir=str(tmp))
+        fd, name = tempfile.mkstemp(prefix="pr19-preflight-", dir=str(tmp))
         with os.fdopen(fd, "wb") as stream:
             stream.write(b"bounded-diagnostic")
             stream.flush()
@@ -235,7 +235,7 @@ def preflight():
         checks["tempfile_roundtrip"] = False
     try:
         with pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
-            summary.write("\n### PR18 sanitized collection preflight\n")
+            summary.write("\n### PR19 sanitized collection preflight\n")
         checks["summary_file_writable"] = True
     except OSError:
         checks["summary_file_writable"] = False
@@ -251,7 +251,7 @@ def preflight():
     checks["pytest_discoverable"] = importlib.util.find_spec("pytest") is not None
     checks["futureeval_bot_discoverable"] = importlib.util.find_spec("futureeval_bot") is not None
     try:
-        runpy.run_path(str(ROOT / "tests" / "conftest.py"), run_name="__pr18_preflight_conftest__")
+        runpy.run_path(str(ROOT / "tests" / "conftest.py"), run_name="__pr19_preflight_conftest__")
         checks["conftest_import"] = True
     except BaseException:
         checks["conftest_import"] = False
@@ -315,22 +315,10 @@ def preflight():
 
 
 def collection_result():
-    names = {
-        "test_complete_feed_requires_terminal_page_and_successful_discovery",
-        "test_every_invalid_continuation_fails_closed_after_one_page",
-        "test_exact_operation_binding_and_unknown_fallback",
-        "test_failed_diagnostic_persistence_does_not_mask_primary_error",
-        "test_invalid_post_telemetry_failure_preserves_metadata_error_and_subtype",
-        "test_metadata_and_state_write_failures_are_distinct",
-        "test_page_30_terminal_and_multi_page_contiguous_feed_complete_at_existing_cap",
-        "test_page_30_valid_continuation_fails_without_request_31",
-        "test_read_only_operational_summary_emits_only_bound_diagnostic_schema",
-        "test_rejected_continuation_never_reaches_discovery",
-        "test_request_failures_map_to_fixed_transport_and_http_enums",
-        "test_schema_enum_null_bounds_and_complete_semantics",
-    }
     expected_new = {
-        f"tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::{name}" for name in names
+        "tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_filter_mismatch_shape_distinguishes_structure_without_values",
+        "tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_decoded_equivalent_filter_is_accepted_and_pair_counts_are_bounded",
+        "tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_filter_mismatch_shape_is_persisted_and_summary_projection_is_fixed",
     }
     expected_collisions = {
         "tests/test_receipt_guard.py::test_invalid_cost_never_allows_another_post[false-nan]": [
@@ -405,19 +393,19 @@ def collection_result():
                 folded[nodeid.casefold()].append(nodeid)
             collisions = {key: values for key, values in folded.items() if len(values) > 1}
             actual_new = {
-                nodeid for nodeid in nodeids if nodeid.startswith("tests/test_inventory_diagnostics.py::")
+                nodeid for nodeid in nodeids if nodeid in expected_new
             }
             baseline = [nodeid for nodeid in nodeids if nodeid not in expected_new]
             baseline_digest = hashlib.sha256(("\n".join(sorted(baseline)) + "\n").encode()).hexdigest()
             checks = {
-                "baseline_count": len(baseline) == 294 and len(set(baseline)) == 294
+                "baseline_count": len(baseline) == 306 and len(set(baseline)) == 306
                 and len(baseline) == int(os.environ["EXPECTED_BASELINE_TEST_CASES"]),
                 "baseline_digest": baseline_digest == os.environ["EXPECTED_BASELINE_NODE_ID_SHA256"],
-                "new_id_set": len(expected_new) == 12 and actual_new == expected_new,
+                "new_id_set": len(expected_new) == 3 and actual_new == expected_new,
                 "total_count": len(nodeids) == int(os.environ["EXPECTED_TEST_CASES"])
                 and len(counts) == len(nodeids),
                 "unique_ids": len(counts) == len(nodeids),
-                "casefold_collisions": len(folded) == 304 and collisions == expected_collisions,
+                "casefold_collisions": len(folded) == 307 and collisions == expected_collisions,
                 "path_scope": all(nodeid.startswith("tests/") for nodeid in nodeids),
             }
             record["checks"] = checks

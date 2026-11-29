@@ -91,9 +91,10 @@ def test_pr15_category_allowlist_and_projection_remain_privacy_limited(tmp_path:
     assert summary["window_recorded_cost_sum_usd"] is None
     assert summary["cost_halt_status"] == "clear"
     assert summary["inventory_diagnostics"] == {
-        "schema_version": 1, "status": "unknown", "failure_subtype": "unknown",
+        "schema_version": 2, "status": "unknown", "failure_subtype": "unknown",
         "pagination_disposition": "unknown", "pages_completed": None,
         "items_received": None, "last_page_items": None, "pagination_complete": None,
+        "filter_mismatch_shape": None,
     }
 
     mismatched = collect_summary(db_path, config_path=config_path, env={
