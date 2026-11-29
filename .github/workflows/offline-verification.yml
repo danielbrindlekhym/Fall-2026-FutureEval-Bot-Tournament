@@ -1062,10 +1062,13 @@ jobs:
       ACCEPTED_BASE_SHA: 238a6c43a7daa75ae0d8a51065374de94692fcef
       ACCEPTED_BASE_TREE: 74aedb8b8ecc75868d72ccfb48049a31921bab1e
       ACCEPTED_BASE_WORKFLOW_BLOB: 769426414560781d171d1fbb95e5610e8684f5d1
+      ACCEPTED_PARENT_SHA: e7e6d0551e5d7d1bf1d4645e095cf23cced8385f
+      ACCEPTED_PARENT_TREE: f201c5eceedea440fb6deed51122c69e173dc501
+      ACCEPTED_PARENT_WORKFLOW_BLOB: bc378b8643bc6722e6c142b3622be1894eeeb3a0
       ACCEPTED_API_BLOB: c1ad19f43b16e92a5ac2ad54b2965d47ef9554e6
       ACCEPTED_INVENTORY_DIAGNOSTICS_BLOB: 3762e4a4cbe189263fcf9fea3e7ceff9fdf981f2
       ACCEPTED_SUMMARY_BLOB: 0f989bfe7ab52be4f0c6fdac89f94abd030bf9c6
-      ACCEPTED_TEST_INVENTORY_DIAGNOSTICS_BLOB: f438c324e7b3ef3ad64ffb74e05fc5738db5a93
+      ACCEPTED_TEST_INVENTORY_DIAGNOSTICS_BLOB: f438c324e7b3ef3ad64ffb74e05fc5738db5a93c
       ACCEPTED_TEST_SUMMARY_BLOB: 498105e68112faade6ea7785f6cf2c3d83ac142a
       DIAGNOSTIC_HELPER_BLOB: bb83aa1839d8a7fbe9b2724ef16e91291e8bbbf1
       ACCEPTED_UNCHANGED_CORE_BLOB: 1fdbaff3f8e68612c21079391e8be2d1dd2e7309
@@ -1098,10 +1101,17 @@ jobs:
           git fetch --no-tags --depth=1 origin "$ACCEPTED_BASE_SHA"
           test "$(git rev-parse "$ACCEPTED_BASE_SHA^{tree}")" = "$ACCEPTED_BASE_TREE"
           test "$(git rev-parse "$ACCEPTED_BASE_SHA:.github/workflows/offline-verification.yml")" = "$ACCEPTED_BASE_WORKFLOW_BLOB"
+          git fetch --no-tags --depth=1 origin "$ACCEPTED_PARENT_SHA"
+          test "$(git rev-parse "$ACCEPTED_PARENT_SHA^{commit}")" = "$ACCEPTED_PARENT_SHA"
+          test "$(git rev-parse "$ACCEPTED_PARENT_SHA^{tree}")" = "$ACCEPTED_PARENT_TREE"
+          test "$(git rev-parse "$ACCEPTED_PARENT_SHA:.github/workflows/offline-verification.yml")" = "$ACCEPTED_PARENT_WORKFLOW_BLOB"
           actual_head="$(git rev-parse HEAD)"
           test "$actual_head" = "$EXPECTED_HEAD_SHA"
           test "$(git rev-list --parents -n 1 HEAD | awk '{print NF - 1}')" -eq 1
-          test "$(git rev-parse HEAD^)" = "$ACCEPTED_BASE_SHA"
+          test "$(git rev-parse HEAD^)" = "$ACCEPTED_PARENT_SHA"
+          immediate_paths="$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)"
+          expected_immediate_paths=$'.github/workflows/offline-verification.yml'
+          test "$immediate_paths" = "$expected_immediate_paths"
           check_base_blob() {
             local expected="$1" path="$2" actual
             actual="$(git rev-parse "$ACCEPTED_BASE_SHA:$path")"
