@@ -1062,16 +1062,16 @@ jobs:
       ACCEPTED_BASE_SHA: 238a6c43a7daa75ae0d8a51065374de94692fcef
       ACCEPTED_BASE_TREE: 74aedb8b8ecc75868d72ccfb48049a31921bab1e
       ACCEPTED_BASE_WORKFLOW_BLOB: 769426414560781d171d1fbb95e5610e8684f5d1
-      ACCEPTED_PARENT_SHA: 9fc2ec3206a3cd99bd3ff8dfbc33250e84f39666
-      ACCEPTED_PARENT_TREE: f25fde3dbd69b3a7425466d988ca8f8324926d8b
-      ACCEPTED_PARENT_WORKFLOW_BLOB: f82fd10f047b2344dc16ea6332841444c60fcacb
-      ACCEPTED_PARENT_HELPER_BLOB: bb83aa1839d8a7fbe9b2724ef16e91291e8bbbf1
+      ACCEPTED_PARENT_SHA: fe35184e5e8f0a883374386c12123ddcfca954fb
+      ACCEPTED_PARENT_TREE: ea8218fcc29b0a0098a90f335eed495db13877a1
+      ACCEPTED_PARENT_WORKFLOW_BLOB: 9e1cde647bc5843d6dba293fd35c8205f1771a76
+      ACCEPTED_PARENT_HELPER_BLOB: 4fbfde2d86c4c8a73bf699f7c0735e23e6230128
       ACCEPTED_API_BLOB: c1ad19f43b16e92a5ac2ad54b2965d47ef9554e6
       ACCEPTED_INVENTORY_DIAGNOSTICS_BLOB: 3762e4a4cbe189263fcf9fea3e7ceff9fdf981f2
       ACCEPTED_SUMMARY_BLOB: 0f989bfe7ab52be4f0c6fdac89f94abd030bf9c6
       ACCEPTED_TEST_INVENTORY_DIAGNOSTICS_BLOB: f438c324e7b3ef3ad64ffb74e05fc5738db5a93c
       ACCEPTED_TEST_SUMMARY_BLOB: 498105e68112faade6ea7785f6cf2c3d83ac142a
-      DIAGNOSTIC_HELPER_BLOB: 4fbfde2d86c4c8a73bf699f7c0735e23e6230128
+      DIAGNOSTIC_HELPER_BLOB: f4fde5b48f706dd15d6cfa117710c746eb16300f
       ACCEPTED_UNCHANGED_CORE_BLOB: 1fdbaff3f8e68612c21079391e8be2d1dd2e7309
       ACCEPTED_UNCHANGED_READINESS_BLOB: b7051517115f03b50f6de7344bf31b9e8cc7da5b
       ACCEPTED_UNCHANGED_REQUIREMENTS_BLOB: b801b66111cb4f6374e402575d142994f7f18a79
@@ -1079,9 +1079,11 @@ jobs:
       ACCEPTED_UNCHANGED_VERIFIER_BLOB: 6e13805047ca875879051a4d552380a787e03847
       ACCEPTED_UNCHANGED_TESTS_CONFTEST_BLOB: 984b1179eff6b01dd8e890004472de684f72e408
       EXPECTED_BASELINE_TEST_CASES: '306'
-      EXPECTED_BASELINE_NODE_ID_SHA256: 3f8eb8650123798fb5c807594b51aa69a1e135dc4a2d90e9daa336881d6cd5b4
+      EXPECTED_BASELINE_NODE_ID_SHA256: f82299c1df62ba323b30dbd8693851701287e371b2ccf9aedef6affe1984c32e
       EXPECTED_REFERENCE_BASELINE_TEST_CASES: '294'
       EXPECTED_REFERENCE_BASELINE_NODE_ID_SHA256: f9eb354c599a3fd401278fbf4dde5c5e4df3929a0956a374a9df01471df1537d
+      EXPECTED_REFERENCE_COLLECTION_TEST_CASES: '306'
+      EXPECTED_REFERENCE_COLLECTION_NODE_ID_SHA256: f82299c1df62ba323b30dbd8693851701287e371b2ccf9aedef6affe1984c32e
       EXPECTED_TEST_CASES: '309'
       HISTORICAL_READINESS_COMMIT: f0a423142e6ccb499ba483fe769b8cfcb8e88b30
       HISTORICAL_READINESS_TREE: 6aab6dd6cb39d5feeebf6cf1f47a9e6f07309fd5
@@ -1231,10 +1233,10 @@ jobs:
           git worktree add --detach "$reference_root" "$ACCEPTED_BASE_SHA" >/dev/null 2>&1
           test "$(git -C "$reference_root" rev-parse HEAD)" = "$ACCEPTED_BASE_SHA"
           test "$(git -C "$reference_root" rev-parse "HEAD^{tree}")" = "$ACCEPTED_BASE_TREE"
-          printf '{"status":"started","schema_version":2,"head_sha":"%s","base_sha":"%s","collection_only":true,"test_bodies_run":false}\n' "$EXPECTED_HEAD_SHA" "$EXPECTED_BASE_SHA" > "$diagnostic_root/started.json.tmp"
+          printf '{"status":"started","schema_version":3,"head_sha":"%s","base_sha":"%s","collection_only":true,"test_bodies_run":false}\n' "$EXPECTED_HEAD_SHA" "$EXPECTED_BASE_SHA" > "$diagnostic_root/started.json.tmp"
           mv "$diagnostic_root/started.json.tmp" "$diagnostic_root/started.json"
           set +e
-          cat scripts/pr18_collection_diagnostic.py | env -i PATH="$PATH" HOME="$empty_home" TMPDIR="$temp_root" LANG=C.UTF-8 PYTHONUTF8=1 LITELLM_LOCAL_MODEL_COST_MAP=True EXPECTED_TEST_CASES="$EXPECTED_TEST_CASES" EXPECTED_BASELINE_TEST_CASES="$EXPECTED_BASELINE_TEST_CASES" EXPECTED_BASELINE_NODE_ID_SHA256="$EXPECTED_BASELINE_NODE_ID_SHA256" EXPECTED_REFERENCE_BASELINE_TEST_CASES="$EXPECTED_REFERENCE_BASELINE_TEST_CASES" EXPECTED_REFERENCE_BASELINE_NODE_ID_SHA256="$EXPECTED_REFERENCE_BASELINE_NODE_ID_SHA256" REFERENCE_ROOT="$reference_root" REFERENCE_COMMIT_SHA="$ACCEPTED_BASE_SHA" REFERENCE_TREE_SHA="$ACCEPTED_BASE_TREE" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" DIAGNOSTIC_ROOT="$diagnostic_root" DIAGNOSTIC_TAG="futureeval-inventory-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" EXPECTED_HEAD_SHA="$EXPECTED_HEAD_SHA" EXPECTED_BASE_SHA="$EXPECTED_BASE_SHA" python - >/dev/null 2>&1
+          cat scripts/pr18_collection_diagnostic.py | env -i PATH="$PATH" HOME="$empty_home" TMPDIR="$temp_root" LANG=C.UTF-8 PYTHONUTF8=1 LITELLM_LOCAL_MODEL_COST_MAP=True EXPECTED_TEST_CASES="$EXPECTED_TEST_CASES" EXPECTED_BASELINE_TEST_CASES="$EXPECTED_BASELINE_TEST_CASES" EXPECTED_BASELINE_NODE_ID_SHA256="$EXPECTED_BASELINE_NODE_ID_SHA256" EXPECTED_REFERENCE_BASELINE_TEST_CASES="$EXPECTED_REFERENCE_BASELINE_TEST_CASES" EXPECTED_REFERENCE_COLLECTION_TEST_CASES="$EXPECTED_REFERENCE_COLLECTION_TEST_CASES" EXPECTED_REFERENCE_COLLECTION_NODE_ID_SHA256="$EXPECTED_REFERENCE_COLLECTION_NODE_ID_SHA256" EXPECTED_REFERENCE_BASELINE_NODE_ID_SHA256="$EXPECTED_REFERENCE_BASELINE_NODE_ID_SHA256" REFERENCE_ROOT="$reference_root" REFERENCE_COMMIT_SHA="$ACCEPTED_BASE_SHA" REFERENCE_TREE_SHA="$ACCEPTED_BASE_TREE" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" DIAGNOSTIC_ROOT="$diagnostic_root" DIAGNOSTIC_TAG="futureeval-inventory-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" EXPECTED_HEAD_SHA="$EXPECTED_HEAD_SHA" EXPECTED_BASE_SHA="$EXPECTED_BASE_SHA" python - >/dev/null 2>&1
           collection_exit=$?
           set -e
           echo "exit_code=$collection_exit" >> "$GITHUB_OUTPUT"
@@ -1273,7 +1275,7 @@ jobs:
               "pytest", "socket", "tempfile", "tests", "none", "other",
           }
           result = {
-              "schema_version": 2,
+              "schema_version": 3,
               "status": "terminal_result_missing",
               "head_sha": None,
               "base_sha": None,
@@ -1282,8 +1284,8 @@ jobs:
               "runtime_versions_pinned": False,
               "reference_collection": {
                   "status": "unavailable",
-                  "counts": {"reference": None, "candidate_baseline": None, "expected_additions": None, "reconstructed": None},
-                  "digests": {"reference_baseline_sha256": None, "candidate_baseline_sha256": None, "candidate_without_additions_sha256": None},
+                  "counts": {"reference_total": None, "reference_core": None, "reference_additions": None, "candidate_baseline": None, "candidate_core": None},
+                  "digests": {"reference_total_sha256": None, "reference_core_sha256": None, "candidate_baseline_sha256": None, "candidate_core_sha256": None},
                   "checks": {},
               },
               "reference_workspace_cleanup": False,
@@ -1408,12 +1410,12 @@ jobs:
                   ref_counts = ref.get("counts") if isinstance(ref.get("counts"), dict) else {}
                   ref_digests = ref.get("digests") if isinstance(ref.get("digests"), dict) else {}
                   ref_checks = ref.get("checks") if isinstance(ref.get("checks"), dict) else {}
-                  allowed_ref_checks = {"reference_count", "reference_unique", "reference_digest", "addition_set", "candidate_baseline_count", "exact_reconstruction", "path_scope", "runtime_versions", "reference_identity"}
+                  allowed_ref_checks = {"reference_count", "reference_unique", "reference_total_digest", "reference_core_digest", "reference_addition_set", "candidate_baseline_count", "candidate_baseline_digest", "candidate_equals_reference", "exact_reconstruction", "path_scope", "runtime_versions", "reference_identity"}
                   result["reference_collection"] = {
                       "status": ref.get("status") if ref.get("status") in {"passed", "failed", "unavailable", "not_run"} else "unavailable",
-                      "counts": {key: ref_counts.get(key) if type(ref_counts.get(key)) is int and ref_counts[key] >= 0 else None for key in ("reference", "candidate_baseline", "expected_additions", "reconstructed")},
-                      "digests": {key: ref_digests.get(key) if isinstance(ref_digests.get(key), str) and re.fullmatch(r"[0-9a-f]{64}", ref_digests.get(key)) else None for key in ("reference_baseline_sha256", "candidate_baseline_sha256", "candidate_without_additions_sha256")},
-                      "checks": {key: ref_checks.get(key) for key in allowed_ref_checks if type(ref_checks.get(key)) is bool},
+                      "counts": {key: ref_counts.get(key) if type(ref_counts.get(key)) is int and ref_counts[key] >= 0 else None for key in ("reference_total", "reference_core", "reference_additions", "candidate_baseline", "candidate_core")},
+                      "digests": {key: ref_digests.get(key) if isinstance(ref_digests.get(key), str) and re.fullmatch(r"[0-9a-f]{64}", ref_digests.get(key)) else None for key in ("reference_total_sha256", "reference_core_sha256", "candidate_baseline_sha256", "candidate_core_sha256")},
+                      "checks": {key: ref_checks.get(key) if type(ref_checks.get(key)) is bool else False for key in allowed_ref_checks},
                   }
           except (OSError, ValueError, TypeError):
               pass

@@ -45,6 +45,7 @@ REFERENCE_BASELINE_COUNT = 294
 REFERENCE_BASE_COMMIT = "238a6c43a7daa75ae0d8a51065374de94692fcef"
 REFERENCE_BASE_TREE = "74aedb8b8ecc75868d72ccfb48049a31921bab1e"
 EXPECTED_REFERENCE_PYTEST = "9.1.1"
+REFERENCE_COLLECTION_DIGEST = "f82299c1df62ba323b30dbd8693851701287e371b2ccf9aedef6affe1984c32e"
 
 
 def atomic_json(path, value):
@@ -467,13 +468,15 @@ def collection_result():
 def empty_reference_collection(status="not_run"):
     return {
         "status": status,
-        "counts": {"reference": None, "candidate_baseline": len(candidate_baseline_ids),
-                   "expected_additions": len(EXPECTED_BASELINE_ADDITIONS), "reconstructed": None},
-        "digests": {"reference_baseline_sha256": None, "candidate_baseline_sha256": None,
-                    "candidate_without_additions_sha256": None},
+        "counts": {"reference_total": None, "reference_core": None,
+                   "reference_additions": None, "candidate_baseline": len(candidate_baseline_ids),
+                   "candidate_core": None},
+        "digests": {"reference_total_sha256": None, "reference_core_sha256": None,
+                    "candidate_baseline_sha256": None, "candidate_core_sha256": None},
         "checks": {name: False for name in (
-            "reference_count", "reference_unique", "reference_digest", "addition_set",
-            "candidate_baseline_count", "exact_reconstruction", "path_scope", "runtime_versions", "reference_identity",
+            "reference_count", "reference_unique", "reference_total_digest", "reference_core_digest", "reference_addition_set",
+            "candidate_baseline_count", "candidate_baseline_digest", "candidate_equals_reference",
+            "exact_reconstruction", "path_scope", "runtime_versions", "reference_identity",
         )},
     }
 
@@ -487,7 +490,12 @@ def reference_collection_result():
             return result
         expected_digest = os.environ.get("EXPECTED_REFERENCE_BASELINE_NODE_ID_SHA256", "")
         expected_count = os.environ.get("EXPECTED_REFERENCE_BASELINE_TEST_CASES", "")
-        if expected_digest != REFERENCE_BASELINE_DIGEST or expected_count != str(REFERENCE_BASELINE_COUNT):
+        expected_total = os.environ.get("EXPECTED_REFERENCE_COLLECTION_TEST_CASES", "")
+        expected_total_digest = os.environ.get("EXPECTED_REFERENCE_COLLECTION_NODE_ID_SHA256", "")
+        if (expected_digest != REFERENCE_BASELINE_DIGEST
+                or expected_count != str(REFERENCE_BASELINE_COUNT)
+                or expected_total != str(REFERENCE_BASELINE_COUNT + len(EXPECTED_BASELINE_ADDITIONS))
+                or expected_total_digest != REFERENCE_COLLECTION_DIGEST):
             return result
         git_identity = subprocess.run(
             ["git", "-C", str(reference_root), "rev-parse", "HEAD", "HEAD^{tree}"],
@@ -538,21 +546,31 @@ sys.stdout.write(json.dumps(payload, sort_keys=True) + "\n")
         if not isinstance(ids, list) or any(not isinstance(x, str) for x in ids):
             return result
         unique = set(ids)
-        reference_digest = hashlib.sha256(("\n".join(sorted(ids)) + "\n").encode()).hexdigest()
         candidate_list = candidate_baseline_ids
         candidate_set = set(candidate_list)
         expected_set = EXPECTED_BASELINE_ADDITIONS
+        reference_additions = unique.intersection(expected_set)
         observed_additions = candidate_set.intersection(expected_set)
+        reference_core = unique - expected_set
         candidate_remainder = candidate_set - expected_set
+        reference_core_digest = hashlib.sha256(("\n".join(sorted(reference_core)) + "\n").encode()).hexdigest()
         remainder_digest = hashlib.sha256(("\n".join(sorted(candidate_remainder)) + "\n").encode()).hexdigest()
         candidate_digest = hashlib.sha256(("\n".join(sorted(candidate_set)) + "\n").encode()).hexdigest()
+        reference_digest = hashlib.sha256(("\n".join(sorted(unique)) + "\n").encode()).hexdigest()
+        expected_candidate_digest = os.environ.get("EXPECTED_BASELINE_NODE_ID_SHA256", "")
         checks = {
-            "reference_count": payload.get("hook") is True and payload.get("exit_code") == 0 and len(ids) == REFERENCE_BASELINE_COUNT,
+            "reference_count": payload.get("hook") is True and payload.get("exit_code") == 0
+                and len(ids) == REFERENCE_BASELINE_COUNT + len(expected_set),
             "reference_unique": len(unique) == len(ids),
-            "reference_digest": reference_digest == expected_digest,
-            "addition_set": len(expected_set) == 12 and observed_additions == expected_set,
+            "reference_total_digest": reference_digest == expected_total_digest,
+            "reference_core_digest": len(reference_core) == REFERENCE_BASELINE_COUNT
+                and reference_core_digest == expected_digest,
+            "reference_addition_set": len(expected_set) == 12 and reference_additions == expected_set,
             "candidate_baseline_count": len(candidate_set) == 306 and len(candidate_set) == len(candidate_list),
-            "exact_reconstruction": len(candidate_remainder) == REFERENCE_BASELINE_COUNT and candidate_remainder == unique and remainder_digest == reference_digest,
+            "candidate_baseline_digest": candidate_digest == expected_candidate_digest,
+            "candidate_equals_reference": candidate_set == unique,
+            "exact_reconstruction": len(candidate_remainder) == REFERENCE_BASELINE_COUNT
+                and candidate_remainder == reference_core and remainder_digest == reference_core_digest,
             "path_scope": all(x.startswith("tests/") for x in ids + candidate_list),
             "reference_identity": reference_identity
                 and os.environ.get("REFERENCE_COMMIT_SHA") == REFERENCE_BASE_COMMIT
@@ -564,11 +582,13 @@ sys.stdout.write(json.dumps(payload, sort_keys=True) + "\n")
         }
         return {
             "status": "passed" if all(checks.values()) else "failed",
-            "counts": {"reference": len(ids), "candidate_baseline": len(candidate_set),
-                       "expected_additions": len(expected_set), "reconstructed": len(candidate_remainder)},
-            "digests": {"reference_baseline_sha256": reference_digest,
+            "counts": {"reference_total": len(ids), "reference_core": len(reference_core),
+                       "reference_additions": len(reference_additions), "candidate_baseline": len(candidate_set),
+                       "candidate_core": len(candidate_remainder)},
+            "digests": {"reference_total_sha256": reference_digest,
+                        "reference_core_sha256": reference_core_digest,
                         "candidate_baseline_sha256": candidate_digest,
-                        "candidate_without_additions_sha256": remainder_digest},
+                        "candidate_core_sha256": remainder_digest},
             "checks": checks,
         }
     except BaseException:
@@ -576,7 +596,7 @@ sys.stdout.write(json.dumps(payload, sort_keys=True) + "\n")
 
 
 record = {
-    "schema_version": 2,
+    "schema_version": 3,
     "head_sha": os.environ.get("EXPECTED_HEAD_SHA", ""),
     "base_sha": os.environ.get("EXPECTED_BASE_SHA", ""),
     "python_version": sys.version.split()[0],
