@@ -4,6 +4,7 @@ import json
 import math
 import os
 import time
+from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qsl, urlsplit
@@ -21,12 +22,13 @@ class FeedPaginationIncomplete(ServiceError):
     """A fixed-reason inventory failure; carries bounded counts, never feed content."""
 
     def __init__(self, failure_subtype, pagination_disposition, pages_completed,
-                 items_received, last_page_items):
+                 items_received, last_page_items, filter_mismatch_shape=None):
         self.failure_subtype = failure_subtype
         self.pagination_disposition = pagination_disposition
         self.pages_completed = pages_completed
         self.items_received = items_received
         self.last_page_items = last_page_items
+        self.filter_mismatch_shape = filter_mismatch_shape
         super().__init__("Inventory pagination incomplete")
 
 
@@ -107,12 +109,13 @@ class Metaculus:
                 "last_page_items": last_page_items, "pagination_disposition": self.inventory_pagination_disposition,
                 "pagination_complete": self.inventory_pagination_disposition == "terminal_no_next"}
 
-    def _pagination_failure(self, subtype, disposition="continuation_rejected"):
+    def _pagination_failure(self, subtype, disposition="continuation_rejected", *,
+                            filter_mismatch_shape=None):
         self.inventory_failure_subtype = subtype
         self.inventory_pagination_disposition = disposition
         progress = self.inventory_progress()
         raise FeedPaginationIncomplete(subtype, disposition, progress["pages_completed"],
-            progress["items_received"], progress["last_page_items"])
+            progress["items_received"], progress["last_page_items"], filter_mismatch_shape)
 
     def posts(self, project: int, *, statuses: list[str] | None = None) -> list[dict]:
         params = {"tournaments": project, "include_descriptions": "true", "with_cp": "false", "limit": 100, "offset": 0,
@@ -184,7 +187,22 @@ class Metaculus:
                 expected_filters.extend((str(key), str(item)) for item in values)
             actual_filters = [(key, value) for key, value in pairs if key != "offset"]
             if sorted(actual_filters) != sorted(expected_filters):
-                self._pagination_failure("continuation_filter_mismatch")
+                expected_key_counts = Counter(key for key, _ in expected_filters)
+                actual_key_counts = Counter(key for key, _ in actual_filters)
+                expected_values = {key: Counter(value for k, value in expected_filters if k == key)
+                                   for key in expected_key_counts}
+                actual_values = {key: Counter(value for k, value in actual_filters if k == key)
+                                 for key in actual_key_counts}
+                shape = {
+                    "keys_equal": set(expected_key_counts) == set(actual_key_counts),
+                    "key_multiplicities_equal": expected_key_counts == actual_key_counts,
+                    "decoded_values_equal": expected_values == actual_values,
+                    "expected_pair_count": min(len(expected_filters), 64),
+                    "actual_pair_count": min(len(actual_filters), 64),
+                    "pair_count_capped": len(expected_filters) > 64 or len(actual_filters) > 64,
+                }
+                self._pagination_failure("continuation_filter_mismatch",
+                    filter_mismatch_shape=shape)
             next_offset = int(offsets[0])
             if next_offset <= offset or next_offset in seen_offsets:
                 self._pagination_failure("continuation_repeated_or_nonadvancing")

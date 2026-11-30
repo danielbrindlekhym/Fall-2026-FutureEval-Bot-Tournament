@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 FAILURE_SUBTYPES = frozenset({
     "none", "transport_timeout", "transport_connection", "transport_other", "http_auth",
     "http_not_found", "http_rate_limited", "http_server_exhausted", "http_other",
@@ -19,9 +19,14 @@ DISPOSITIONS = frozenset({
     "not_started", "terminal_no_next", "next_validated", "continuation_rejected",
     "request_failed", "response_shape_failed", "page_limit_reached", "unknown",
 })
-DIAGNOSTIC_KEYS = frozenset({
+DIAGNOSTIC_KEYS_V1 = frozenset({
     "schema_version", "status", "failure_subtype", "pagination_disposition",
     "pages_completed", "items_received", "last_page_items", "pagination_complete",
+})
+DIAGNOSTIC_KEYS = DIAGNOSTIC_KEYS_V1 | {"filter_mismatch_shape"}
+FILTER_SHAPE_KEYS = frozenset({
+    "keys_equal", "key_multiplicities_equal", "decoded_values_equal",
+    "expected_pair_count", "actual_pair_count", "pair_count_capped",
 })
 BINDING_KEYS = frozenset({
     "operation_id", "repository", "workflow_path", "workflow_run_id",
@@ -31,6 +36,7 @@ UNKNOWN_DIAGNOSTICS = {
     "schema_version": SCHEMA_VERSION, "status": "unknown", "failure_subtype": "unknown",
     "pagination_disposition": "unknown", "pages_completed": None,
     "items_received": None, "last_page_items": None, "pagination_complete": None,
+    "filter_mismatch_shape": None,
 }
 
 
@@ -38,10 +44,23 @@ def _integer(value, maximum):
     return type(value) is int and 0 <= value <= maximum
 
 
+def _valid_filter_shape(value):
+    if not isinstance(value, dict) or set(value) != FILTER_SHAPE_KEYS:
+        return False
+    if any(type(value[key]) is not bool for key in (
+            "keys_equal", "key_multiplicities_equal", "decoded_values_equal", "pair_count_capped")):
+        return False
+    return (_integer(value["expected_pair_count"], 64)
+            and _integer(value["actual_pair_count"], 64)
+            and (not value["pair_count_capped"]
+                 or value["expected_pair_count"] == 64 or value["actual_pair_count"] == 64))
+
+
 def validate_diagnostics(value):
-    if not isinstance(value, dict) or set(value) != DIAGNOSTIC_KEYS:
+    if not isinstance(value, dict) or value.get("schema_version") not in (1, SCHEMA_VERSION):
         return None
-    if type(value.get("schema_version")) is not int or value.get("schema_version") != SCHEMA_VERSION:
+    expected_keys = DIAGNOSTIC_KEYS_V1 if value["schema_version"] == 1 else DIAGNOSTIC_KEYS
+    if set(value) != expected_keys or type(value.get("schema_version")) is not int:
         return None
     if not isinstance(value.get("status"), str) or value.get("status") not in {"complete", "failed", "partial", "unknown"}:
         return None
@@ -68,6 +87,14 @@ def validate_diagnostics(value):
     status, subtype, disposition, complete = (
         value["status"], value["failure_subtype"], value["pagination_disposition"],
         value["pagination_complete"])
+    shape = value.get("filter_mismatch_shape")
+    if value["schema_version"] == SCHEMA_VERSION:
+        if shape is not None and not _valid_filter_shape(shape):
+            return None
+        if subtype == "continuation_filter_mismatch" and shape is None:
+            return None
+        if subtype != "continuation_filter_mismatch" and shape is not None:
+            return None
     if status == "complete":
         if (subtype != "none" or disposition != "terminal_no_next" or complete is not True
                 or not _integer(pages, 30) or pages < 1 or not _integer(items, 3000)
@@ -85,9 +112,13 @@ def validate_diagnostics(value):
         return None
     if complete is True and disposition != "terminal_no_next":
         return None
-    return {key: value[key] for key in (
+    keys = (
         "schema_version", "status", "failure_subtype", "pagination_disposition",
-        "pages_completed", "items_received", "last_page_items", "pagination_complete")}
+        "pages_completed", "items_received", "last_page_items", "pagination_complete")
+    clean = {key: value[key] for key in keys}
+    if value["schema_version"] == SCHEMA_VERSION:
+        clean["filter_mismatch_shape"] = shape
+    return clean
 
 
 def summary_diagnostics(raw, expected_binding, operation_status):
@@ -171,10 +202,11 @@ class InventoryDiagnostics:
         if type(pagination_complete) not in (bool, type(None)):
             pagination_complete = None
         record = {
-            "schema_version": 1, "status": "failed", "failure_subtype": subtype,
+            "schema_version": SCHEMA_VERSION, "status": "failed", "failure_subtype": subtype,
             "pagination_disposition": current_disposition, "pages_completed": pages,
             "items_received": items, "last_page_items": last,
             "pagination_complete": pagination_complete,
+            "filter_mismatch_shape": p.get("filter_mismatch_shape"),
         }
         if validate_diagnostics(record) is None:
             record.update(pages_completed=None, items_received=None, last_page_items=None,
@@ -187,10 +219,11 @@ class InventoryDiagnostics:
     def complete(self):
         p = self._progress()
         record = {
-            "schema_version": 1, "status": "complete", "failure_subtype": "none",
+            "schema_version": SCHEMA_VERSION, "status": "complete", "failure_subtype": "none",
             "pagination_disposition": p.get("pagination_disposition"),
             "pages_completed": p.get("pages_completed"), "items_received": p.get("items_received"),
             "last_page_items": p.get("last_page_items"), "pagination_complete": p.get("pagination_complete"),
+            "filter_mismatch_shape": None,
         }
         if validate_diagnostics(record) is None:
             self.failed("unknown")
@@ -215,6 +248,7 @@ def collect_inventory(remote, project, state, config, diagnostics, *, supported,
                 "items_received": getattr(error, "items_received", None),
                 "last_page_items": getattr(error, "last_page_items", None),
                 "pagination_disposition": disposition, "pagination_complete": False,
+                "filter_mismatch_shape": getattr(error, "filter_mismatch_shape", None),
             }
         if not subtype:
             subtype = getattr(remote, "inventory_failure_subtype", "unknown")
