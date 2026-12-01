@@ -159,17 +159,23 @@ class InventoryDiagnosticsTests(unittest.TestCase):
         base = self._continuation(100)
         cases = [
             ("key", base.replace("with_cp=false", "extra=false"),
-             {"keys_equal": False, "key_multiplicities_equal": False,
-              "decoded_values_equal": False, "expected_pair_count": 5,
-              "actual_pair_count": 5, "pair_count_capped": False}),
+             {"schema_version": 3, "status": "available", "reason": None,
+              "expected_pair_count": 5, "actual_pair_count": 5, "pair_count_capped": False,
+              "missing_expected_key_count": 1, "repeated_expected_key_excess_count": 0,
+              "shared_key_value_mismatch_count": 0, "unknown_key_pair_count": 1,
+              "mismatch_detected": True, "continuation_allowed": False}),
             ("multiplicity", base.replace("with_cp=false", "with_cp=false&with_cp=false"),
-             {"keys_equal": True, "key_multiplicities_equal": False,
-              "decoded_values_equal": False, "expected_pair_count": 5,
-              "actual_pair_count": 6, "pair_count_capped": False}),
+             {"schema_version": 3, "status": "available", "reason": None,
+              "expected_pair_count": 5, "actual_pair_count": 6, "pair_count_capped": False,
+              "missing_expected_key_count": 0, "repeated_expected_key_excess_count": 1,
+              "shared_key_value_mismatch_count": 1, "unknown_key_pair_count": 0,
+              "mismatch_detected": True, "continuation_allowed": False}),
             ("decoded-value", base.replace("order_by=scheduled_close_time", "order_by=created_at"),
-             {"keys_equal": True, "key_multiplicities_equal": True,
-              "decoded_values_equal": False, "expected_pair_count": 5,
-              "actual_pair_count": 5, "pair_count_capped": False}),
+             {"schema_version": 3, "status": "available", "reason": None,
+              "expected_pair_count": 5, "actual_pair_count": 5, "pair_count_capped": False,
+              "missing_expected_key_count": 0, "repeated_expected_key_excess_count": 0,
+              "shared_key_value_mismatch_count": 1, "unknown_key_pair_count": 0,
+              "mismatch_detected": True, "continuation_allowed": False}),
         ]
         for name, next_url, expected_shape in cases:
             with self.subTest(name=name):
@@ -204,9 +210,9 @@ class InventoryDiagnosticsTests(unittest.TestCase):
         self.assertEqual(shape["expected_pair_count"], 5)
         self.assertEqual(shape["actual_pair_count"], 64)
         self.assertTrue(shape["pair_count_capped"])
-        self.assertEqual(set(shape), {
-            "keys_equal", "key_multiplicities_equal", "decoded_values_equal",
-            "expected_pair_count", "actual_pair_count", "pair_count_capped"})
+        self.assertEqual(shape["status"], "unavailable")
+        self.assertEqual(shape["reason"], "query_field_limit_exceeded")
+        self.assertFalse(shape["continuation_allowed"])
 
     def test_filter_mismatch_shape_is_persisted_and_summary_projection_is_fixed(self):
         binding = {
@@ -229,11 +235,10 @@ class InventoryDiagnosticsTests(unittest.TestCase):
         saved = state.metadata["inventory_diagnostics:repo/123/1"]
         projected = summary_diagnostics(saved, binding, "failed")
         self.assertEqual(_summary_inventory_diagnostics(saved, binding, "failed"), projected)
-        self.assertEqual(projected["schema_version"], 2)
+        self.assertEqual(projected["schema_version"], 3)
         self.assertEqual(projected["failure_subtype"], "continuation_filter_mismatch")
-        self.assertEqual(projected["filter_mismatch_shape"]["keys_equal"], True)
-        self.assertEqual(projected["filter_mismatch_shape"]["key_multiplicities_equal"], True)
-        self.assertEqual(projected["filter_mismatch_shape"]["decoded_values_equal"], False)
+        self.assertEqual(projected["filter_mismatch_shape"]["shared_key_value_mismatch_count"], 1)
+        self.assertFalse(projected["filter_mismatch_shape"]["continuation_allowed"])
         self.assertIsNone(projected.get("operation_id"))
         self.assertNotIn("with_cp", json.dumps(projected))
         self.assertIsNone(validate_diagnostics({**projected, "filter_mismatch_shape": {
