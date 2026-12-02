@@ -2200,6 +2200,7 @@ jobs:
       PYTHONUTF8: '1'
       LITELLM_LOCAL_MODEL_COST_MAP: 'True'
       EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      EXPECTED_PARENT_SHA: 308cff05e09a0eb6be828c227a4b39e8125524db
       EXPECTED_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       ACCEPTED_BASE_SHA: efbb44dede7b102ef3486d007c04a5f1b24ffde8
       ACCEPTED_BASE_WORKFLOW_BLOB: fbf8b5ed18d17715eae73e52c0119912a03a9fb1
@@ -2220,15 +2221,16 @@ jobs:
       UNCHANGED_CONFIG_BLOB: e2c4e8f990e74f816dd230e486eb229c5304acaa
       UNCHANGED_VERIFIER_BLOB: 6e13805047ca875879051a4d552380a787e03847
       UNCHANGED_CONFTEST_BLOB: 984b1179eff6b01dd8e890004472de684f72e408
-      EXPECTED_BASELINE_TEST_CASES: '306'
-      EXPECTED_BASELINE_NODE_ID_SHA256: f82299c1df62ba323b30dbd8693851701287e371b2ccf9aedef6affe1984c32e
+      EXPECTED_BASELINE_TEST_CASES: '309'
+      EXPECTED_BASELINE_NODE_ID_SHA256: 21b8710a34cb9dece63611566d59ffe18207369fca4f24d566ca63d797ef3a59
       EXPECTED_TEST_CASES: '314'
+      EXPECTED_CANDIDATE_NODE_ID_SHA256: 745f3a3f157abf4d8012710075bd9b358ad571fbfb0c4762ec8b45854c388068
     steps:
       - name: Check out exact PR head without credential persistence
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
       - name: Assert exact candidate base, patch blobs, and changed paths
@@ -2241,7 +2243,12 @@ jobs:
           actual_head="$(git rev-parse HEAD)"
           test "$actual_head" = "$EXPECTED_HEAD_SHA"
           test "$(git rev-list --parents -n 1 HEAD | awk '{print NF - 1}')" -eq 1
-          test "$(git rev-parse HEAD^)" = "$ACCEPTED_BASE_SHA"
+          test "$(git rev-parse HEAD^)" = "$EXPECTED_PARENT_SHA"
+          test "$(git rev-parse "$EXPECTED_PARENT_SHA^")" = "$ACCEPTED_BASE_SHA"
+          git merge-base --is-ancestor "$EXPECTED_PARENT_SHA" HEAD
+          test "$(git rev-list --count "$ACCEPTED_BASE_SHA..HEAD")" = 2
+          immediate_paths="$(git diff --name-only "$EXPECTED_PARENT_SHA" HEAD)"
+          test "$immediate_paths" = ".github/workflows/offline-verification.yml"
           git fetch --no-tags --depth=1 origin "$ACCEPTED_BASE_SHA"
           test "$(git rev-parse "$ACCEPTED_BASE_SHA^{commit}")" = "$ACCEPTED_BASE_SHA"
           test "$(git rev-parse "$ACCEPTED_BASE_SHA:.github/workflows/offline-verification.yml")" = "$ACCEPTED_BASE_WORKFLOW_BLOB"
@@ -2334,9 +2341,6 @@ jobs:
           reference = pathlib.Path(os.environ["REFERENCE_ROOT"]).resolve()
           candidate = pathlib.Path.cwd().resolve()
           expected_new = {
-              "tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_filter_mismatch_shape_distinguishes_structure_without_values",
-              "tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_decoded_equivalent_filter_is_accepted_and_pair_counts_are_bounded",
-              "tests/test_inventory_diagnostics.py::InventoryDiagnosticsTests::test_filter_mismatch_shape_is_persisted_and_summary_projection_is_fixed",
               "tests/test_schema_v3_integration.py::test_real_api_mismatch_attaches_count_only_shape_and_stops_before_next_request",
               "tests/test_schema_v3_integration.py::test_producer_uses_v3_only_for_filter_shape_and_preserves_v2_defaults",
               "tests/test_schema_v3_integration.py::test_v1_v2_and_v3_producer_and_operational_summary_compatibility",
@@ -2370,8 +2374,8 @@ jobs:
               return hashlib.sha256(("".join(x + "\n" for x in sorted(items))).encode()).hexdigest()
           base_ids = base.get("nodeids") if isinstance(base, dict) else None
           head_ids = head.get("nodeids") if isinstance(head, dict) else None
-          base_ok = isinstance(base_ids, list) and base.get("reached") is True and base.get("code") == 0 and len(base_ids) == 306 and len(set(base_ids)) == 306 and digest(base_ids) == os.environ["EXPECTED_BASELINE_NODE_ID_SHA256"]
-          head_ok = isinstance(head_ids, list) and head.get("reached") is True and head.get("code") == 0 and len(head_ids) == 314 and len(set(head_ids)) == 314 and set(head_ids) - set(base_ids or []) == expected_new and set(base_ids or []).issubset(set(head_ids))
+          base_ok = isinstance(base_ids, list) and base.get("reached") is True and base.get("code") == 0 and len(base_ids) == 309 and len(set(base_ids)) == 309 and digest(base_ids) == os.environ["EXPECTED_BASELINE_NODE_ID_SHA256"]
+          head_ok = isinstance(head_ids, list) and head.get("reached") is True and head.get("code") == 0 and len(head_ids) == 314 and len(set(head_ids)) == 314 and digest(head_ids) == os.environ["EXPECTED_CANDIDATE_NODE_ID_SHA256"] and set(head_ids) - set(base_ids or []) == expected_new and set(base_ids or []).issubset(set(head_ids))
           result = {"schema_version": 1, "status": "passed" if base_ok and head_ok else "failed",
               "baseline_count": len(base_ids) if isinstance(base_ids, list) else None,
               "baseline_digest": digest(base_ids) if isinstance(base_ids, list) else None,
@@ -2383,7 +2387,7 @@ jobs:
           summary = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"])
           with summary.open("a", encoding="utf-8") as f:
               f.write("\n## Candidate collection identity\n\n")
-              f.write(f"- Status: {result['status']}\n- Baseline cases: {result['baseline_count']}\n- Candidate cases: {result['candidate_count']}\n- Added cases: {result['new_count']} (8 allowlisted)\n- Baseline node-ID digest: {result['baseline_digest']}\n- Candidate node-ID digest: {result['candidate_digest']}\n- Test bodies run: no\n")
+              f.write(f"- Status: {result['status']}\n- Baseline cases: {result['baseline_count']}\n- Candidate cases: {result['candidate_count']}\n- Added cases: {result['new_count']} (5 allowlisted)\n- Baseline node-ID digest: {result['baseline_digest']}\n- Candidate node-ID digest: {result['candidate_digest']}\n- Test bodies run: no\n")
           print(json.dumps(result, sort_keys=True))
           if result["status"] != "passed":
               raise SystemExit(1)
