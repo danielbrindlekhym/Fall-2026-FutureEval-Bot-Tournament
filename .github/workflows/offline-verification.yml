@@ -2200,8 +2200,11 @@ jobs:
       PYTHONUTF8: '1'
       LITELLM_LOCAL_MODEL_COST_MAP: 'True'
       EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      EXPECTED_PARENT_SHA: 308cff05e09a0eb6be828c227a4b39e8125524db
+      EXPECTED_PARENT_SHA: 61dc1e3edee52a49ae413718fdc279897deffa2e
+      EXPECTED_GRANDPARENT_SHA: 308cff05e09a0eb6be828c227a4b39e8125524db
       EXPECTED_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HISTORICAL_READINESS_COMMIT: f0a423142e6ccb499ba483fe769b8cfcb8e88b30
+      HISTORICAL_READINESS_TREE: 6aab6dd6cb39d5feeebf6cf1f47a9e6f07309fd5
       ACCEPTED_BASE_SHA: efbb44dede7b102ef3486d007c04a5f1b24ffde8
       ACCEPTED_BASE_WORKFLOW_BLOB: fbf8b5ed18d17715eae73e52c0119912a03a9fb1
       EXPECTED_INTEGRATION_PATCH_SHA256: e496b9a106c9e884b2cab87e3ec23527309666bdd87f8b57c14ac574254552dd
@@ -2230,7 +2233,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
 
       - name: Assert exact candidate base, patch blobs, and changed paths
@@ -2244,14 +2247,19 @@ jobs:
           test "$actual_head" = "$EXPECTED_HEAD_SHA"
           test "$(git rev-list --parents -n 1 HEAD | awk '{print NF - 1}')" -eq 1
           test "$(git rev-parse HEAD^)" = "$EXPECTED_PARENT_SHA"
-          test "$(git rev-parse "$EXPECTED_PARENT_SHA^")" = "$ACCEPTED_BASE_SHA"
+          test "$(git rev-parse "$EXPECTED_PARENT_SHA^")" = "$EXPECTED_GRANDPARENT_SHA"
+          test "$(git rev-parse "$EXPECTED_GRANDPARENT_SHA^")" = "$ACCEPTED_BASE_SHA"
           git merge-base --is-ancestor "$EXPECTED_PARENT_SHA" HEAD
-          test "$(git rev-list --count "$ACCEPTED_BASE_SHA..HEAD")" = 2
+          test "$(git rev-list --count "$ACCEPTED_BASE_SHA..HEAD")" = 3
           immediate_paths="$(git diff --name-only "$EXPECTED_PARENT_SHA" HEAD)"
           test "$immediate_paths" = ".github/workflows/offline-verification.yml"
+          test "$(git diff --name-only "$EXPECTED_GRANDPARENT_SHA" "$EXPECTED_PARENT_SHA")" = "$immediate_paths"
           git fetch --no-tags --depth=1 origin "$ACCEPTED_BASE_SHA"
           test "$(git rev-parse "$ACCEPTED_BASE_SHA^{commit}")" = "$ACCEPTED_BASE_SHA"
           test "$(git rev-parse "$ACCEPTED_BASE_SHA:.github/workflows/offline-verification.yml")" = "$ACCEPTED_BASE_WORKFLOW_BLOB"
+          git fetch --no-tags --depth=1 origin "$HISTORICAL_READINESS_COMMIT"
+          test "$(git rev-parse "$HISTORICAL_READINESS_COMMIT^{commit}")" = "$HISTORICAL_READINESS_COMMIT"
+          test "$(git rev-parse "$HISTORICAL_READINESS_COMMIT^{tree}")" = "$HISTORICAL_READINESS_TREE"
           check_base() {
             test "$(git rev-parse "$ACCEPTED_BASE_SHA:$2")" = "$1" || { echo "Pinned base blob mismatch: $2" >&2; exit 1; }
           }
@@ -2336,7 +2344,7 @@ jobs:
           git worktree add --detach "$reference_root" "$ACCEPTED_BASE_SHA" >/dev/null 2>&1
           empty_home="$RUNNER_TEMP/futureeval-schema-v3-collection-home-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           mkdir -p "$empty_home/tmp"
-          env -i PATH="$PATH" HOME="$empty_home" TMPDIR="$empty_home/tmp" LANG=C.UTF-8 PYTHONUTF8=1 LITELLM_LOCAL_MODEL_COST_MAP=True REFERENCE_ROOT="$reference_root" EXPECTED_BASELINE_NODE_ID_SHA256="$EXPECTED_BASELINE_NODE_ID_SHA256" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" python - <<'PY'
+          env -i PATH="$PATH" HOME="$empty_home" TMPDIR="$empty_home/tmp" LANG=C.UTF-8 PYTHONUTF8=1 LITELLM_LOCAL_MODEL_COST_MAP=True REFERENCE_ROOT="$reference_root" EXPECTED_BASELINE_NODE_ID_SHA256="$EXPECTED_BASELINE_NODE_ID_SHA256" EXPECTED_CANDIDATE_NODE_ID_SHA256="$EXPECTED_CANDIDATE_NODE_ID_SHA256" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" python - <<'PY'
           import contextlib, hashlib, io, json, os, pathlib, subprocess, sys, tempfile
           reference = pathlib.Path(os.environ["REFERENCE_ROOT"]).resolve()
           candidate = pathlib.Path.cwd().resolve()
@@ -2477,6 +2485,7 @@ jobs:
           env -i PATH="$PATH" HOME="$RUNNER_TEMP" TMPDIR="$RUNNER_TEMP" PYTHONUTF8=1 EVIDENCE_ROOT="$EVIDENCE_ROOT" VERIFIER_OUTCOME="$VERIFIER_OUTCOME" VERIFIER_EXIT_CODE="$VERIFIER_EXIT_CODE" EXPECTED_HEAD_SHA="$EXPECTED_HEAD_SHA" EXPECTED_BASE_SHA="$EXPECTED_BASE_SHA" EXPECTED_TEST_CASES="$EXPECTED_TEST_CASES" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" python - <<'PY'
           import hashlib, json, os, pathlib, re, xml.etree.ElementTree as ET
           root = pathlib.Path(os.environ["EVIDENCE_ROOT"])
+          root.mkdir(parents=True, exist_ok=True)
           safe_statuses = {"started", "exited", "timed_out", "startup_failed", "process_tree_unresolved"}
           try:
               terminal = json.loads((root / "verifier-terminal.json").read_text(encoding="utf-8"))
@@ -2516,7 +2525,8 @@ jobs:
                   report["status"] = "malformed"
           failure_stage = "none"
           failure_category = "none"
-          success = status == "exited" and terminal.get("exit_code") == 0 and junit["status"] == "available" and report["status"] == "available" and junit["tests"] == int(os.environ["EXPECTED_TEST_CASES"]) and report["test_count"] == int(os.environ["EXPECTED_TEST_CASES"]) and report.get("checks_count") == junit["tests"] and report.get("check_names_match_junit") is True and junit["failures"] == junit["errors"] == junit["skipped"] == 0
+          verifier_passed = os.environ["VERIFIER_OUTCOME"] == "success" and os.environ["VERIFIER_EXIT_CODE"] == "0"
+          success = verifier_passed and status == "exited" and terminal.get("exit_code") == 0 and junit["status"] == "available" and report["status"] == "available" and junit["tests"] == int(os.environ["EXPECTED_TEST_CASES"]) and report["test_count"] == int(os.environ["EXPECTED_TEST_CASES"]) and report.get("checks_count") == junit["tests"] and report.get("check_names_match_junit") is True and junit["failures"] == junit["errors"] == junit["skipped"] == 0
           if not success:
               if os.environ.get("VERIFIER_OUTCOME") == "skipped":
                   failure_stage, failure_category = "preflight_or_collection", "full_verifier_skipped"
