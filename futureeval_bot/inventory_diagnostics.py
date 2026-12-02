@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 SCHEMA_VERSION = 2
+FILTER_SHAPE_SCHEMA_VERSION = 3
 FAILURE_SUBTYPES = frozenset({
     "none", "transport_timeout", "transport_connection", "transport_other", "http_auth",
     "http_not_found", "http_rate_limited", "http_server_exhausted", "http_other",
@@ -23,10 +24,26 @@ DIAGNOSTIC_KEYS_V1 = frozenset({
     "schema_version", "status", "failure_subtype", "pagination_disposition",
     "pages_completed", "items_received", "last_page_items", "pagination_complete",
 })
-DIAGNOSTIC_KEYS = DIAGNOSTIC_KEYS_V1 | {"filter_mismatch_shape"}
-FILTER_SHAPE_KEYS = frozenset({
+DIAGNOSTIC_KEYS_V2 = DIAGNOSTIC_KEYS_V1 | {"filter_mismatch_shape"}
+DIAGNOSTIC_KEYS_V3 = DIAGNOSTIC_KEYS_V2
+# Keep the historical public name for code that imported the v2 key set.
+DIAGNOSTIC_KEYS = DIAGNOSTIC_KEYS_V2
+FILTER_SHAPE_KEYS_V2 = frozenset({
     "keys_equal", "key_multiplicities_equal", "decoded_values_equal",
     "expected_pair_count", "actual_pair_count", "pair_count_capped",
+})
+FILTER_SHAPE_KEYS = FILTER_SHAPE_KEYS_V2
+FILTER_SHAPE_KEYS_V3 = frozenset({
+    "schema_version", "status", "reason", "expected_pair_count", "actual_pair_count",
+    "pair_count_capped", "missing_expected_key_count", "repeated_expected_key_excess_count",
+    "shared_key_value_mismatch_count", "unknown_key_pair_count", "mismatch_detected",
+    "continuation_allowed",
+})
+FILTER_SHAPE_UNAVAILABLE_REASONS = frozenset({
+    "expected_pairs_invalid", "expected_field_limit_exceeded", "expected_key_allowlist_mismatch",
+    "continuation_input_invalid", "continuation_url_limit_exceeded", "continuation_url_invalid",
+    "continuation_fragment_present", "continuation_query_missing", "query_field_limit_exceeded",
+    "query_syntax_invalid", "continuation_query_invalid",
 })
 BINDING_KEYS = frozenset({
     "operation_id", "repository", "workflow_path", "workflow_run_id",
@@ -56,10 +73,51 @@ def _valid_filter_shape(value):
                  or value["expected_pair_count"] == 64 or value["actual_pair_count"] == 64))
 
 
+def _valid_filter_shape_v3(value):
+    if not isinstance(value, dict) or set(value) != FILTER_SHAPE_KEYS_V3:
+        return False
+    if value.get("schema_version") != FILTER_SHAPE_SCHEMA_VERSION or type(value.get("schema_version")) is not int:
+        return False
+    if value.get("status") not in {"available", "unavailable"}:
+        return False
+    reason = value.get("reason")
+    if (reason is not None and
+            (not isinstance(reason, str) or reason not in FILTER_SHAPE_UNAVAILABLE_REASONS)):
+        return False
+    if (value["status"] == "available") != (reason is None):
+        return False
+    if type(value.get("pair_count_capped")) is not bool or value.get("continuation_allowed") is not False:
+        return False
+    for key in ("expected_pair_count", "actual_pair_count"):
+        if value.get(key) is not None and not _integer(value[key], 64):
+            return False
+    mismatch = value.get("mismatch_detected")
+    if value["status"] == "available":
+        for key, cap in (("missing_expected_key_count", 5), ("repeated_expected_key_excess_count", 5),
+                         ("shared_key_value_mismatch_count", 5), ("unknown_key_pair_count", 64)):
+            if not _integer(value.get(key), cap):
+                return False
+        if type(value.get("expected_pair_count")) is not int or type(value.get("actual_pair_count")) is not int:
+            return False
+        if type(mismatch) is not bool or not mismatch:
+            return False
+        if value["pair_count_capped"] and value["expected_pair_count"] != 64 and value["actual_pair_count"] != 64:
+            return False
+    else:
+        if mismatch is not None or any(value.get(key) is not None for key in (
+                "missing_expected_key_count", "repeated_expected_key_excess_count",
+                "shared_key_value_mismatch_count", "unknown_key_pair_count")):
+            return False
+    if value["pair_count_capped"] and value.get("expected_pair_count") != 64 and value.get("actual_pair_count") != 64:
+        return False
+    return True
+
+
 def validate_diagnostics(value):
-    if not isinstance(value, dict) or value.get("schema_version") not in (1, SCHEMA_VERSION):
+    if not isinstance(value, dict) or value.get("schema_version") not in (1, 2, 3):
         return None
-    expected_keys = DIAGNOSTIC_KEYS_V1 if value["schema_version"] == 1 else DIAGNOSTIC_KEYS
+    version = value["schema_version"]
+    expected_keys = DIAGNOSTIC_KEYS_V1 if version == 1 else DIAGNOSTIC_KEYS_V2 if version == 2 else DIAGNOSTIC_KEYS_V3
     if set(value) != expected_keys or type(value.get("schema_version")) is not int:
         return None
     if not isinstance(value.get("status"), str) or value.get("status") not in {"complete", "failed", "partial", "unknown"}:
@@ -88,12 +146,16 @@ def validate_diagnostics(value):
         value["status"], value["failure_subtype"], value["pagination_disposition"],
         value["pagination_complete"])
     shape = value.get("filter_mismatch_shape")
-    if value["schema_version"] == SCHEMA_VERSION:
-        if shape is not None and not _valid_filter_shape(shape):
+    if version in (2, 3):
+        shape_valid = (_valid_filter_shape(shape) if version == 2 else
+                       _valid_filter_shape_v3(shape))
+        if shape is not None and not shape_valid:
             return None
         if subtype == "continuation_filter_mismatch" and shape is None:
             return None
         if subtype != "continuation_filter_mismatch" and shape is not None:
+            return None
+        if version == 3 and subtype != "continuation_filter_mismatch":
             return None
     if status == "complete":
         if (subtype != "none" or disposition != "terminal_no_next" or complete is not True
@@ -116,7 +178,7 @@ def validate_diagnostics(value):
         "schema_version", "status", "failure_subtype", "pagination_disposition",
         "pages_completed", "items_received", "last_page_items", "pagination_complete")
     clean = {key: value[key] for key in keys}
-    if value["schema_version"] == SCHEMA_VERSION:
+    if version in (2, 3):
         clean["filter_mismatch_shape"] = shape
     return clean
 
@@ -201,12 +263,16 @@ class InventoryDiagnostics:
             pagination_complete = False
         if type(pagination_complete) not in (bool, type(None)):
             pagination_complete = None
+        shape = p.get("filter_mismatch_shape")
+        schema_version = (FILTER_SHAPE_SCHEMA_VERSION if subtype == "continuation_filter_mismatch"
+                          and isinstance(shape, dict) and shape.get("schema_version") == FILTER_SHAPE_SCHEMA_VERSION
+                          else SCHEMA_VERSION)
         record = {
-            "schema_version": SCHEMA_VERSION, "status": "failed", "failure_subtype": subtype,
+            "schema_version": schema_version, "status": "failed", "failure_subtype": subtype,
             "pagination_disposition": current_disposition, "pages_completed": pages,
             "items_received": items, "last_page_items": last,
             "pagination_complete": pagination_complete,
-            "filter_mismatch_shape": p.get("filter_mismatch_shape"),
+            "filter_mismatch_shape": shape,
         }
         if validate_diagnostics(record) is None:
             record.update(pages_completed=None, items_received=None, last_page_items=None,

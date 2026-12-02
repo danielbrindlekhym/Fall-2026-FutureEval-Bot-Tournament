@@ -4,7 +4,6 @@ import json
 import math
 import os
 import time
-from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import parse_qsl, urlsplit
@@ -13,6 +12,7 @@ import requests
 
 from .core import Config, Contract, State, canonical, utcnow
 from .readiness import ReadinessStopped, check as check_readiness
+from .filter_shape_diagnostic import classify_filter_drift
 
 
 class ServiceError(RuntimeError):
@@ -187,20 +187,7 @@ class Metaculus:
                 expected_filters.extend((str(key), str(item)) for item in values)
             actual_filters = [(key, value) for key, value in pairs if key != "offset"]
             if sorted(actual_filters) != sorted(expected_filters):
-                expected_key_counts = Counter(key for key, _ in expected_filters)
-                actual_key_counts = Counter(key for key, _ in actual_filters)
-                expected_values = {key: Counter(value for k, value in expected_filters if k == key)
-                                   for key in expected_key_counts}
-                actual_values = {key: Counter(value for k, value in actual_filters if k == key)
-                                 for key in actual_key_counts}
-                shape = {
-                    "keys_equal": set(expected_key_counts) == set(actual_key_counts),
-                    "key_multiplicities_equal": expected_key_counts == actual_key_counts,
-                    "decoded_values_equal": expected_values == actual_values,
-                    "expected_pair_count": min(len(expected_filters), 64),
-                    "actual_pair_count": min(len(actual_filters), 64),
-                    "pair_count_capped": len(expected_filters) > 64 or len(actual_filters) > 64,
-                }
+                shape = classify_filter_drift(expected_filters, next_url)
                 self._pagination_failure("continuation_filter_mismatch",
                     filter_mismatch_shape=shape)
             next_offset = int(offsets[0])

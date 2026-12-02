@@ -2190,3 +2190,410 @@ jobs:
           remove_owned_rule ip6tables "${tag}-v6-lo" -o lo -m comment --comment "${tag}-v6-lo" -j ACCEPT
           remove_owned_rule ip6tables "${tag}-v6-established" -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "${tag}-v6-established" -j ACCEPT
           remove_owned_rule ip6tables "${tag}-v6-reject" -m comment --comment "${tag}-v6-reject" -j REJECT
+  verify-pr19-schema-v3-offline-candidate:
+    if: github.event_name == 'pull_request' && github.head_ref == 'codex/pr19-schema-v3-offline-ci-candidate-v1' && github.base_ref == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      PYTHONUTF8: '1'
+      LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+      EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      EXPECTED_PARENT_SHA: 61dc1e3edee52a49ae413718fdc279897deffa2e
+      EXPECTED_GRANDPARENT_SHA: 308cff05e09a0eb6be828c227a4b39e8125524db
+      EXPECTED_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HISTORICAL_READINESS_COMMIT: f0a423142e6ccb499ba483fe769b8cfcb8e88b30
+      HISTORICAL_READINESS_TREE: 6aab6dd6cb39d5feeebf6cf1f47a9e6f07309fd5
+      ACCEPTED_BASE_SHA: efbb44dede7b102ef3486d007c04a5f1b24ffde8
+      ACCEPTED_BASE_WORKFLOW_BLOB: fbf8b5ed18d17715eae73e52c0119912a03a9fb1
+      EXPECTED_INTEGRATION_PATCH_SHA256: e496b9a106c9e884b2cab87e3ec23527309666bdd87f8b57c14ac574254552dd
+      BASE_API_BLOB: c1ad19f43b16e92a5ac2ad54b2965d47ef9554e6
+      BASE_INVENTORY_BLOB: 3762e4a4cbe189263fcf9fea3e7ceff9fdf981f2
+      BASE_SUMMARY_BLOB: 0f989bfe7ab52be4f0c6fdac89f94abd030bf9c6
+      BASE_TEST_INVENTORY_BLOB: f438c324e7b3ef3ad64ffb74e05fc5738db5a93c
+      HEAD_API_BLOB: 14b61e07b9a1de35b46870c5b9d7d519284c17ea
+      HEAD_INVENTORY_BLOB: 02c3128677af1d15b965df5d526e6b8f849ebc82
+      HEAD_SUMMARY_BLOB: b56540ad016f4bd567874f22f25f20b1f8076bc2
+      HEAD_TEST_INVENTORY_BLOB: 1df1fb1d36918e6a9334943bc7a578913f186eaa
+      HEAD_FILTER_DIAGNOSTIC_BLOB: 6ed29c3ed8bf815b12cefdf474bbdf84ec864332
+      HEAD_SCHEMA_V3_TEST_BLOB: 74133e226dae634dd6a28d6b7b44fcb1f8c49d65
+      UNCHANGED_CORE_BLOB: 1fdbaff3f8e68612c21079391e8be2d1dd2e7309
+      UNCHANGED_READINESS_BLOB: b7051517115f03b50f6de7344bf31b9e8cc7da5b
+      UNCHANGED_REQUIREMENTS_BLOB: b801b66111cb4f6374e402575d142994f7f18a79
+      UNCHANGED_CONFIG_BLOB: e2c4e8f990e74f816dd230e486eb229c5304acaa
+      UNCHANGED_VERIFIER_BLOB: 6e13805047ca875879051a4d552380a787e03847
+      UNCHANGED_CONFTEST_BLOB: 984b1179eff6b01dd8e890004472de684f72e408
+      EXPECTED_BASELINE_TEST_CASES: '309'
+      EXPECTED_BASELINE_NODE_ID_SHA256: 21b8710a34cb9dece63611566d59ffe18207369fca4f24d566ca63d797ef3a59
+      EXPECTED_TEST_CASES: '314'
+      EXPECTED_CANDIDATE_NODE_ID_SHA256: 745f3a3f157abf4d8012710075bd9b358ad571fbfb0c4762ec8b45854c388068
+    steps:
+      - name: Check out exact PR head without credential persistence
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 4
+          persist-credentials: false
+
+      - name: Assert exact candidate base, patch blobs, and changed paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_HEAD_REF" = "codex/pr19-schema-v3-offline-ci-candidate-v1"
+          test "$GITHUB_BASE_REF" = "main"
+          test "$EXPECTED_BASE_SHA" = "$ACCEPTED_BASE_SHA"
+          actual_head="$(git rev-parse HEAD)"
+          test "$actual_head" = "$EXPECTED_HEAD_SHA"
+          test "$(git rev-list --parents -n 1 HEAD | awk '{print NF - 1}')" -eq 1
+          test "$(git rev-parse HEAD^)" = "$EXPECTED_PARENT_SHA"
+          test "$(git rev-parse "$EXPECTED_PARENT_SHA^")" = "$EXPECTED_GRANDPARENT_SHA"
+          test "$(git rev-parse "$EXPECTED_GRANDPARENT_SHA^")" = "$ACCEPTED_BASE_SHA"
+          git merge-base --is-ancestor "$EXPECTED_PARENT_SHA" HEAD
+          test "$(git rev-list --count "$ACCEPTED_BASE_SHA..HEAD")" = 3
+          immediate_paths="$(git diff --name-only "$EXPECTED_PARENT_SHA" HEAD)"
+          test "$immediate_paths" = ".github/workflows/offline-verification.yml"
+          test "$(git diff --name-only "$EXPECTED_GRANDPARENT_SHA" "$EXPECTED_PARENT_SHA")" = "$immediate_paths"
+          git fetch --no-tags --depth=1 origin "$ACCEPTED_BASE_SHA"
+          test "$(git rev-parse "$ACCEPTED_BASE_SHA^{commit}")" = "$ACCEPTED_BASE_SHA"
+          test "$(git rev-parse "$ACCEPTED_BASE_SHA:.github/workflows/offline-verification.yml")" = "$ACCEPTED_BASE_WORKFLOW_BLOB"
+          git fetch --no-tags --depth=1 origin "$HISTORICAL_READINESS_COMMIT"
+          test "$(git rev-parse "$HISTORICAL_READINESS_COMMIT^{commit}")" = "$HISTORICAL_READINESS_COMMIT"
+          test "$(git rev-parse "$HISTORICAL_READINESS_COMMIT^{tree}")" = "$HISTORICAL_READINESS_TREE"
+          check_base() {
+            test "$(git rev-parse "$ACCEPTED_BASE_SHA:$2")" = "$1" || { echo "Pinned base blob mismatch: $2" >&2; exit 1; }
+          }
+          check_head() {
+            test "$(git rev-parse "HEAD:$2")" = "$1" || { echo "Pinned candidate blob mismatch: $2" >&2; exit 1; }
+          }
+          check_base "$BASE_API_BLOB" futureeval_bot/api.py
+          check_base "$BASE_INVENTORY_BLOB" futureeval_bot/inventory_diagnostics.py
+          check_base "$BASE_SUMMARY_BLOB" futureeval_bot/operational_summary.py
+          check_base "$BASE_TEST_INVENTORY_BLOB" tests/test_inventory_diagnostics.py
+          check_base "$UNCHANGED_CORE_BLOB" futureeval_bot/core.py
+          check_base "$UNCHANGED_READINESS_BLOB" futureeval_bot/readiness.py
+          check_base "$UNCHANGED_REQUIREMENTS_BLOB" requirements.txt
+          check_base "$UNCHANGED_CONFIG_BLOB" config.json
+          check_base "$UNCHANGED_VERIFIER_BLOB" scripts/verify.py
+          check_base "$UNCHANGED_CONFTEST_BLOB" tests/conftest.py
+          if git cat-file -e "$ACCEPTED_BASE_SHA:futureeval_bot/filter_shape_diagnostic.py" 2>/dev/null; then
+            echo "Candidate diagnostic unexpectedly exists in the pinned base." >&2
+            exit 1
+          fi
+          if git cat-file -e "$ACCEPTED_BASE_SHA:tests/test_schema_v3_integration.py" 2>/dev/null; then
+            echo "Candidate integration tests unexpectedly exist in the pinned base." >&2
+            exit 1
+          fi
+          check_head "$HEAD_API_BLOB" futureeval_bot/api.py
+          check_head "$HEAD_INVENTORY_BLOB" futureeval_bot/inventory_diagnostics.py
+          check_head "$HEAD_SUMMARY_BLOB" futureeval_bot/operational_summary.py
+          check_head "$HEAD_TEST_INVENTORY_BLOB" tests/test_inventory_diagnostics.py
+          check_head "$HEAD_FILTER_DIAGNOSTIC_BLOB" futureeval_bot/filter_shape_diagnostic.py
+          check_head "$HEAD_SCHEMA_V3_TEST_BLOB" tests/test_schema_v3_integration.py
+          check_head "$UNCHANGED_CORE_BLOB" futureeval_bot/core.py
+          check_head "$UNCHANGED_READINESS_BLOB" futureeval_bot/readiness.py
+          check_head "$UNCHANGED_REQUIREMENTS_BLOB" requirements.txt
+          check_head "$UNCHANGED_CONFIG_BLOB" config.json
+          check_head "$UNCHANGED_VERIFIER_BLOB" scripts/verify.py
+          check_head "$UNCHANGED_CONFTEST_BLOB" tests/conftest.py
+          expected_paths=$'.github/workflows/offline-verification.yml\nfutureeval_bot/api.py\nfutureeval_bot/filter_shape_diagnostic.py\nfutureeval_bot/inventory_diagnostics.py\nfutureeval_bot/operational_summary.py\ntests/test_inventory_diagnostics.py\ntests/test_schema_v3_integration.py'
+          actual_paths="$(git diff --name-only "$ACCEPTED_BASE_SHA" HEAD | LC_ALL=C sort)"
+          test "$actual_paths" = "$expected_paths"
+          printf '%s\n' "Source patch identity: $EXPECTED_INTEGRATION_PATCH_SHA256" "Base: $ACCEPTED_BASE_SHA" "Head: $actual_head" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+
+      - name: Install pinned direct dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Remove only stale verifier outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f outputs/offline-verification.json work/offline-tests.xml
+          mkdir -p outputs work
+
+      - name: Block new outbound traffic before collection and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v iptables
+          command -v ip6tables
+          tag="futureeval-schema-v3-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          sudo iptables -I OUTPUT 1 -o lo -m comment --comment "${tag}-v4-lo" -j ACCEPT
+          sudo iptables -I OUTPUT 2 -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "${tag}-v4-established" -j ACCEPT
+          sudo iptables -I OUTPUT 3 -m comment --comment "${tag}-v4-reject" -j REJECT
+          sudo ip6tables -I OUTPUT 1 -o lo -m comment --comment "${tag}-v6-lo" -j ACCEPT
+          sudo ip6tables -I OUTPUT 2 -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "${tag}-v6-established" -j ACCEPT
+          sudo ip6tables -I OUTPUT 3 -m comment --comment "${tag}-v6-reject" -j REJECT
+          for spec in "iptables ${tag}-v4-lo" "iptables ${tag}-v4-established" "iptables ${tag}-v4-reject" "ip6tables ${tag}-v6-lo" "ip6tables ${tag}-v6-established" "ip6tables ${tag}-v6-reject"; do
+            set -- $spec
+            count="$(sudo "${1}-save" -t filter | grep -F -c -- "$2" || true)"
+            test "$count" = 1 || { echo "Outbound firewall installation was not uniquely verified." >&2; exit 1; }
+          done
+
+      - name: Verify exact pytest collection identity without running tests
+        id: collect_identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          reference_root="$RUNNER_TEMP/futureeval-schema-v3-reference-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git worktree add --detach "$reference_root" "$ACCEPTED_BASE_SHA" >/dev/null 2>&1
+          empty_home="$RUNNER_TEMP/futureeval-schema-v3-collection-home-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -p "$empty_home/tmp"
+          env -i PATH="$PATH" HOME="$empty_home" TMPDIR="$empty_home/tmp" LANG=C.UTF-8 PYTHONUTF8=1 LITELLM_LOCAL_MODEL_COST_MAP=True REFERENCE_ROOT="$reference_root" EXPECTED_BASELINE_NODE_ID_SHA256="$EXPECTED_BASELINE_NODE_ID_SHA256" EXPECTED_CANDIDATE_NODE_ID_SHA256="$EXPECTED_CANDIDATE_NODE_ID_SHA256" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" python - <<'PY'
+          import contextlib, hashlib, io, json, os, pathlib, subprocess, sys, tempfile
+          reference = pathlib.Path(os.environ["REFERENCE_ROOT"]).resolve()
+          candidate = pathlib.Path.cwd().resolve()
+          expected_new = {
+              "tests/test_schema_v3_integration.py::test_real_api_mismatch_attaches_count_only_shape_and_stops_before_next_request",
+              "tests/test_schema_v3_integration.py::test_producer_uses_v3_only_for_filter_shape_and_preserves_v2_defaults",
+              "tests/test_schema_v3_integration.py::test_v1_v2_and_v3_producer_and_operational_summary_compatibility",
+              "tests/test_schema_v3_integration.py::test_invalid_v3_shape_is_unknown_in_both_readers_and_cannot_open_pagination",
+              "tests/test_schema_v3_integration.py::test_unavailable_v3_shape_is_preserved_as_diagnostic_only",
+          }
+          child = r'''import contextlib, io, json, os, sys
+          sys.path.insert(0, os.getcwd())
+          import pytest
+          captured = {"reached": False, "nodeids": []}
+          class Collector:
+              def pytest_collection_finish(self, session):
+                  captured["reached"] = True
+                  captured["nodeids"] = [item.nodeid for item in session.items]
+          out, err = io.StringIO(), io.StringIO()
+          with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+              code = int(pytest.main(["tests", "--collect-only", "-q"], plugins=[Collector()]))
+          sys.stdout.write(json.dumps({"code": code, **captured}, sort_keys=True))
+          '''
+          env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG", "PYTHONUTF8", "LITELLM_LOCAL_MODEL_COST_MAP") if k in os.environ}
+          def collect(root):
+              result = subprocess.run([sys.executable, "-I", "-B", "-c", child], cwd=root, env=env,
+                  text=True, capture_output=True, timeout=180, check=False)
+              try:
+                  return json.loads(result.stdout) if result.returncode == 0 else None
+              except (ValueError, TypeError):
+                  return None
+          base = collect(reference)
+          head = collect(candidate)
+          def digest(items):
+              return hashlib.sha256(("".join(x + "\n" for x in sorted(items))).encode()).hexdigest()
+          base_ids = base.get("nodeids") if isinstance(base, dict) else None
+          head_ids = head.get("nodeids") if isinstance(head, dict) else None
+          base_ok = isinstance(base_ids, list) and base.get("reached") is True and base.get("code") == 0 and len(base_ids) == 309 and len(set(base_ids)) == 309 and digest(base_ids) == os.environ["EXPECTED_BASELINE_NODE_ID_SHA256"]
+          head_ok = isinstance(head_ids, list) and head.get("reached") is True and head.get("code") == 0 and len(head_ids) == 314 and len(set(head_ids)) == 314 and digest(head_ids) == os.environ["EXPECTED_CANDIDATE_NODE_ID_SHA256"] and set(head_ids) - set(base_ids or []) == expected_new and set(base_ids or []).issubset(set(head_ids))
+          result = {"schema_version": 1, "status": "passed" if base_ok and head_ok else "failed",
+              "baseline_count": len(base_ids) if isinstance(base_ids, list) else None,
+              "baseline_digest": digest(base_ids) if isinstance(base_ids, list) else None,
+              "candidate_count": len(head_ids) if isinstance(head_ids, list) else None,
+              "candidate_digest": digest(head_ids) if isinstance(head_ids, list) else None,
+              "new_count": len(set(head_ids or []) - set(base_ids or [])),
+              "checks": {"baseline_identity": base_ok, "candidate_identity": head_ok},
+              "test_bodies_run": False, "raw_nodeids_retained": False}
+          summary = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"])
+          with summary.open("a", encoding="utf-8") as f:
+              f.write("\n## Candidate collection identity\n\n")
+              f.write(f"- Status: {result['status']}\n- Baseline cases: {result['baseline_count']}\n- Candidate cases: {result['candidate_count']}\n- Added cases: {result['new_count']} (5 allowlisted)\n- Baseline node-ID digest: {result['baseline_digest']}\n- Candidate node-ID digest: {result['candidate_digest']}\n- Test bodies run: no\n")
+          print(json.dumps(result, sort_keys=True))
+          if result["status"] != "passed":
+              raise SystemExit(1)
+          PY
+
+      - name: Run complete offline verifier with bounded, suppressed output
+        id: full_verifier
+        if: steps.collect_identity.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/futureeval-schema-v3-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -p "$evidence"
+          env -i PATH="$PATH" HOME="$evidence/home" TMPDIR="$evidence/tmp" LANG=C.UTF-8 PYTHONUTF8=1 LITELLM_LOCAL_MODEL_COST_MAP=True EVIDENCE_ROOT="$evidence" GITHUB_OUTPUT="$GITHUB_OUTPUT" EXPECTED_HEAD_SHA="$EXPECTED_HEAD_SHA" EXPECTED_BASE_SHA="$EXPECTED_BASE_SHA" python - <<'PY'
+          import json, os, pathlib, signal, subprocess, sys, time
+          root = pathlib.Path(os.environ["EVIDENCE_ROOT"])
+          (root / "home").mkdir(exist_ok=True)
+          (root / "tmp").mkdir(exist_ok=True)
+          record = {"schema_version": 1, "status": "started", "timeout_seconds": 1200,
+              "head_sha": os.environ.get("EXPECTED_HEAD_SHA"), "base_sha": os.environ.get("EXPECTED_BASE_SHA")}
+          def save(value):
+              temp = root / "verifier-terminal.json.tmp"
+              temp.write_text(json.dumps(value, sort_keys=True), encoding="utf-8")
+              os.replace(temp, root / "verifier-terminal.json")
+          save(record)
+          start = time.monotonic()
+          try:
+              proc = subprocess.Popen([sys.executable, "-I", "-B", "scripts/verify.py"],
+                  cwd=os.getcwd(), env={k: os.environ[k] for k in ("PATH","HOME","TMPDIR","LANG","PYTHONUTF8","LITELLM_LOCAL_MODEL_COST_MAP")},
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+          except OSError:
+              record.update(status="startup_failed", exit_code=None)
+          else:
+              try:
+                  code = proc.wait(timeout=1200)
+                  record.update(status="exited", exit_code=code)
+              except subprocess.TimeoutExpired:
+                  os.killpg(proc.pid, signal.SIGTERM)
+                  stop_at = time.monotonic() + 5
+                  while time.monotonic() < stop_at:
+                      try:
+                          os.killpg(proc.pid, 0)
+                      except ProcessLookupError:
+                          break
+                      time.sleep(0.2)
+                  try:
+                      os.killpg(proc.pid, signal.SIGKILL)
+                  except ProcessLookupError:
+                      pass
+                  try:
+                      proc.wait(timeout=10)
+                  except subprocess.TimeoutExpired:
+                      pass
+                  try:
+                      os.killpg(proc.pid, 0)
+                      group_gone = False
+                  except ProcessLookupError:
+                      group_gone = True
+                  record.update(status="timed_out" if group_gone else "process_tree_unresolved",
+                      exit_code=None, process_group_gone=group_gone)
+              else:
+                  try:
+                      os.killpg(proc.pid, 0)
+                      group_gone = False
+                      os.killpg(proc.pid, signal.SIGKILL)
+                  except ProcessLookupError:
+                      group_gone = True
+                  record["process_group_gone"] = group_gone
+                  if not group_gone:
+                      record.update(status="process_tree_unresolved")
+          record["elapsed_seconds"] = round(time.monotonic() - start, 1)
+          save(record)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("exit_code=" + (str(record["exit_code"]) if record["exit_code"] is not None else "timeout") + "\n")
+          raise SystemExit(0 if record["status"] == "exited" and record["exit_code"] == 0 and record.get("process_group_gone", True) else 1)
+          PY
+
+      - name: Validate and publish sanitized report and JUnit summary
+        if: always()
+        env:
+          EVIDENCE_ROOT: ${{ runner.temp }}/futureeval-schema-v3-${{ github.run_id }}-${{ github.run_attempt }}
+          VERIFIER_OUTCOME: ${{ steps.full_verifier.outcome || 'skipped' }}
+          VERIFIER_EXIT_CODE: ${{ steps.full_verifier.outputs.exit_code || '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP" TMPDIR="$RUNNER_TEMP" PYTHONUTF8=1 EVIDENCE_ROOT="$EVIDENCE_ROOT" VERIFIER_OUTCOME="$VERIFIER_OUTCOME" VERIFIER_EXIT_CODE="$VERIFIER_EXIT_CODE" EXPECTED_HEAD_SHA="$EXPECTED_HEAD_SHA" EXPECTED_BASE_SHA="$EXPECTED_BASE_SHA" EXPECTED_TEST_CASES="$EXPECTED_TEST_CASES" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" python - <<'PY'
+          import hashlib, json, os, pathlib, re, xml.etree.ElementTree as ET
+          root = pathlib.Path(os.environ["EVIDENCE_ROOT"])
+          root.mkdir(parents=True, exist_ok=True)
+          safe_statuses = {"started", "exited", "timed_out", "startup_failed", "process_tree_unresolved"}
+          try:
+              terminal = json.loads((root / "verifier-terminal.json").read_text(encoding="utf-8"))
+          except (OSError, ValueError, TypeError):
+              terminal = {"status": "terminal_record_missing", "exit_code": None}
+          status = terminal.get("status") if terminal.get("status") in safe_statuses else "terminal_record_missing"
+          def safe_file(path, limit=8*1024*1024):
+              p = pathlib.Path(path)
+              if p.is_symlink() or not p.is_file() or p.stat().st_size > limit:
+                  return None
+              return p.read_bytes()
+          junit_bytes = safe_file("work/offline-tests.xml")
+          report_bytes = safe_file("outputs/offline-verification.json")
+          junit = {"status": "missing", "tests": None, "failures": None, "errors": None, "skipped": None}
+          junit_names = None
+          if junit_bytes is not None:
+              try:
+                  cases = list(ET.fromstring(junit_bytes).iter("testcase"))
+                  junit_names = [c.attrib.get("name") for c in cases]
+                  failures = sum(c.find("failure") is not None for c in cases)
+                  errors = sum(c.find("error") is not None for c in cases)
+                  skipped = sum(c.find("skipped") is not None for c in cases)
+                  junit = {"status": "available", "tests": len(cases), "failures": failures, "errors": errors, "skipped": skipped}
+              except (ET.ParseError, ValueError, TypeError):
+                  junit["status"] = "malformed"
+          report = {"status": "missing", "passed": None, "test_count": None}
+          report_names_match = False
+          if report_bytes is not None:
+              try:
+                  parsed = json.loads(report_bytes)
+                  checks = parsed.get("checks")
+                  report_ok = parsed.get("passed") is True and type(parsed.get("test_count")) is int and isinstance(checks, list) and all(isinstance(x, dict) and x.get("passed") is True for x in checks)
+                  report_names = [x.get("name") for x in checks] if isinstance(checks, list) and all(isinstance(x, dict) for x in checks) else None
+                  report_names_match = isinstance(report_names, list) and isinstance(junit_names, list) and report_names == junit_names
+                  report = {"status": "available" if report_ok and report_names_match else "invalid", "passed": parsed.get("passed") is True, "test_count": parsed.get("test_count"), "checks_count": len(checks) if isinstance(checks, list) else None, "check_names_match_junit": report_names_match}
+              except (ValueError, TypeError):
+                  report["status"] = "malformed"
+          failure_stage = "none"
+          failure_category = "none"
+          verifier_passed = os.environ["VERIFIER_OUTCOME"] == "success" and os.environ["VERIFIER_EXIT_CODE"] == "0"
+          success = verifier_passed and status == "exited" and terminal.get("exit_code") == 0 and junit["status"] == "available" and report["status"] == "available" and junit["tests"] == int(os.environ["EXPECTED_TEST_CASES"]) and report["test_count"] == int(os.environ["EXPECTED_TEST_CASES"]) and report.get("checks_count") == junit["tests"] and report.get("check_names_match_junit") is True and junit["failures"] == junit["errors"] == junit["skipped"] == 0
+          if not success:
+              if os.environ.get("VERIFIER_OUTCOME") == "skipped":
+                  failure_stage, failure_category = "preflight_or_collection", "full_verifier_skipped"
+              elif status == "startup_failed":
+                  failure_stage, failure_category = "verifier_launch", "process_start_failed"
+              elif status == "process_tree_unresolved":
+                  failure_stage, failure_category = "verifier_cleanup", "process_group_still_present"
+              elif status == "timed_out":
+                  failure_stage, failure_category = "full_verifier", "bounded_timeout"
+              elif junit["status"] == "missing":
+                  failure_stage, failure_category = "pytest_or_earlier", "junit_missing_stage_unresolved"
+              elif junit["status"] == "available" and (junit["failures"] or junit["errors"] or junit["skipped"]):
+                  failure_stage, failure_category = "pytest", "test_failure_or_skip"
+              elif report["status"] != "available":
+                  failure_stage, failure_category = "report_validation", "report_missing_or_invalid"
+              else:
+                  failure_stage, failure_category = "full_verifier_validation", "count_or_exit_mismatch"
+          summary = {
+              "schema_version": 1, "status": "passed" if success else "failed_or_incomplete",
+              "head_sha": os.environ.get("EXPECTED_HEAD_SHA"), "base_sha": os.environ.get("EXPECTED_BASE_SHA"),
+              "source_patch_sha256": "e496b9a106c9e884b2cab87e3ec23527309666bdd87f8b57c14ac574254552dd",
+              "verifier": {"process_status": status, "exit_code": terminal.get("exit_code") if type(terminal.get("exit_code")) is int else None,
+                  "elapsed_seconds": terminal.get("elapsed_seconds") if type(terminal.get("elapsed_seconds")) in (int,float) else None,
+                  "step_outcome": os.environ.get("VERIFIER_OUTCOME")},
+              "junit": junit, "report": report,
+              "report_sha256": hashlib.sha256(report_bytes).hexdigest() if report_bytes is not None else None,
+              "junit_sha256": hashlib.sha256(junit_bytes).hexdigest() if junit_bytes is not None else None,
+              "failure_stage": failure_stage, "failure_category": failure_category,
+              "raw_test_output_retained": False}
+          target = root / "sanitized-summary.json"
+          target.write_text(json.dumps(summary, sort_keys=True), encoding="utf-8")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("\n## Full offline verifier result\n\n")
+              f.write(f"- Status: {summary['status']}\n- Base: {summary['base_sha']}\n- Head: {summary['head_sha']}\n- Reviewed source patch SHA-256: {summary['source_patch_sha256']}\n")
+              f.write(f"- Verifier: {status}; exit code: {summary['verifier']['exit_code']}; elapsed seconds: {summary['verifier']['elapsed_seconds']}\n")
+              f.write(f"- JUnit: {junit['status']}; tests: {junit['tests']}; failures: {junit['failures']}; errors: {junit['errors']}; skipped: {junit['skipped']}\n")
+              f.write(f"- Report: {report['status']}; passed: {report['passed']}; test count: {report['test_count']}\n")
+              f.write(f"- Report SHA-256: {summary['report_sha256']}\n- JUnit SHA-256: {summary['junit_sha256']}\n- Failure stage/category: {failure_stage}/{failure_category}\n- Raw test output retained: no\n")
+          print(json.dumps(summary, sort_keys=True))
+          if not success:
+              raise SystemExit(1)
+          PY
+
+      - name: Remove only this job's firewall and reference worktree
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="futureeval-schema-v3-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          remove_owned_rule() {
+            local tool="$1" marker="$2"; shift 2
+            local saved count
+            saved="$(sudo "${tool}-save" -t filter)"
+            count="$(grep -F -c -- "$marker" <<< "$saved" || true)"
+            if [[ "$count" == 0 ]]; then return 0; fi
+            test "$count" = 1 || { echo "Owned firewall cleanup was ambiguous." >&2; return 1; }
+            sudo "$tool" -D OUTPUT "$@"
+            saved="$(sudo "${tool}-save" -t filter)"
+            if grep -Fq -- "$marker" <<< "$saved"; then echo "Owned firewall rule remains after cleanup." >&2; return 1; fi
+          }
+          remove_owned_rule iptables "${tag}-v4-lo" -o lo -m comment --comment "${tag}-v4-lo" -j ACCEPT
+          remove_owned_rule iptables "${tag}-v4-established" -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "${tag}-v4-established" -j ACCEPT
+          remove_owned_rule iptables "${tag}-v4-reject" -m comment --comment "${tag}-v4-reject" -j REJECT
+          remove_owned_rule ip6tables "${tag}-v6-lo" -o lo -m comment --comment "${tag}-v6-lo" -j ACCEPT
+          remove_owned_rule ip6tables "${tag}-v6-established" -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "${tag}-v6-established" -j ACCEPT
+          remove_owned_rule ip6tables "${tag}-v6-reject" -m comment --comment "${tag}-v6-reject" -j REJECT
+          reference_root="$RUNNER_TEMP/futureeval-schema-v3-reference-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if git worktree list --porcelain | grep -Fq -- "$reference_root"; then
+            git worktree remove --force "$reference_root"
+          fi
