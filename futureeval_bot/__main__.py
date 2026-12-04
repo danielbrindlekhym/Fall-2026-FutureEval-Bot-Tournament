@@ -111,6 +111,7 @@ def run(config: Config, state: State, remote, model, *, practice=False, max_ques
                 inventory.failed("state_write_failed")
                 raise
     work = []
+    incomplete_counts = {} if practice else None
     try:
         for job in state.jobs(project):
             if job["phase"] in {"verified", "external_forecast", "missed"}:
@@ -121,7 +122,18 @@ def run(config: Config, state: State, remote, model, *, practice=False, max_ques
             if job["payload"]:
                 work.append((0, contract, job))
             elif contract.question_id in wanted:
-                work.append((1, contract, job))
+                priority = 1
+                if incomplete_counts is None:
+                    incomplete_counts = state.incomplete_reservation_counts(project)
+                reserved = incomplete_counts.get(contract.question_id, 0)
+                if reserved:
+                    try:
+                        frozen = Config(**json.loads(job["config"]))
+                    except (TypeError, ValueError, AttributeError):
+                        frozen = None  # Keep normal per-job error handling.
+                    if frozen is not None and reserved >= frozen.max_calls_per_question:
+                        priority = 2
+                work.append((priority, contract, job))
     except Exception:
         inventory.failed("state_read_failed")
         raise

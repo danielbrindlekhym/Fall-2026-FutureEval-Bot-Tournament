@@ -493,6 +493,17 @@ class State:
         if cost_receipt_guard and cost == 0:
             self.cost_receipt_halted = False
 
+    def incomplete_reservation_counts(self, project: int) -> dict[int, int]:
+        # Read reservation metadata once for queue ordering. Never load responses.
+        return dict(self.db.execute(
+            "SELECT calls.question_id, COUNT(*) FROM calls "
+            "JOIN jobs ON jobs.question_id = calls.question_id "
+            "WHERE jobs.project = ? AND jobs.payload IS NULL "
+            "AND jobs.phase NOT IN ('verified', 'external_forecast', 'missed') "
+            "GROUP BY calls.question_id HAVING MAX(calls.status = 'done') = 0",
+            (project,),
+        ))
+
     def completed_calls(self, question_id: int) -> list[dict]:
         rows = self.db.execute("SELECT * FROM calls WHERE question_id=? AND status='done' ORDER BY id", (question_id,))
         return [dict(row) for row in rows]
