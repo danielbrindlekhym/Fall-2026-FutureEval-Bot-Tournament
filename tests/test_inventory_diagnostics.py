@@ -120,7 +120,9 @@ class InventoryDiagnosticsTests(unittest.TestCase):
         return remote
 
     def _params(self):
-        return {"tournaments": 33121, "include_descriptions": "true", "with_cp": "false",
+        return {"include_coherence": "false", "include_cp_history": "false",
+                "include_cp_scores": "false", "include_movements": "false",
+                "tournaments": 33121, "include_descriptions": "true", "with_cp": "false",
                 "limit": 100, "offset": 0, "order_by": "scheduled_close_time"}
 
     def _continuation(self, offset):
@@ -160,19 +162,19 @@ class InventoryDiagnosticsTests(unittest.TestCase):
         cases = [
             ("key", base.replace("with_cp=false", "extra=false"),
              {"schema_version": 3, "status": "available", "reason": None,
-              "expected_pair_count": 5, "actual_pair_count": 5, "pair_count_capped": False,
+              "expected_pair_count": 9, "actual_pair_count": 9, "pair_count_capped": False,
               "missing_expected_key_count": 1, "repeated_expected_key_excess_count": 0,
               "shared_key_value_mismatch_count": 0, "unknown_key_pair_count": 1,
               "mismatch_detected": True, "continuation_allowed": False}),
             ("multiplicity", base.replace("with_cp=false", "with_cp=false&with_cp=false"),
              {"schema_version": 3, "status": "available", "reason": None,
-              "expected_pair_count": 5, "actual_pair_count": 6, "pair_count_capped": False,
+              "expected_pair_count": 9, "actual_pair_count": 10, "pair_count_capped": False,
               "missing_expected_key_count": 0, "repeated_expected_key_excess_count": 1,
               "shared_key_value_mismatch_count": 1, "unknown_key_pair_count": 0,
               "mismatch_detected": True, "continuation_allowed": False}),
             ("decoded-value", base.replace("order_by=scheduled_close_time", "order_by=created_at"),
              {"schema_version": 3, "status": "available", "reason": None,
-              "expected_pair_count": 5, "actual_pair_count": 5, "pair_count_capped": False,
+              "expected_pair_count": 9, "actual_pair_count": 9, "pair_count_capped": False,
               "missing_expected_key_count": 0, "repeated_expected_key_excess_count": 0,
               "shared_key_value_mismatch_count": 1, "unknown_key_pair_count": 0,
               "mismatch_detected": True, "continuation_allowed": False}),
@@ -207,7 +209,7 @@ class InventoryDiagnosticsTests(unittest.TestCase):
         with self.assertRaises(FeedPaginationIncomplete) as caught:
             remote.posts(33121)
         shape = caught.exception.filter_mismatch_shape
-        self.assertEqual(shape["expected_pair_count"], 5)
+        self.assertEqual(shape["expected_pair_count"], 9)
         self.assertEqual(shape["actual_pair_count"], 64)
         self.assertTrue(shape["pair_count_capped"])
         self.assertEqual(shape["status"], "unavailable")
