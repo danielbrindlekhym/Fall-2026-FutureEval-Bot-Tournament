@@ -17,7 +17,7 @@ FAILURE_SUBTYPES = frozenset({
     "other_inventory", "unknown",
 })
 DISPOSITIONS = frozenset({
-    "not_started", "terminal_no_next", "next_validated", "continuation_rejected",
+    "not_started", "terminal_no_next", "terminal_boundary_checked", "next_validated", "continuation_rejected",
     "request_failed", "response_shape_failed", "page_limit_reached", "unknown",
 })
 DIAGNOSTIC_KEYS_V1 = frozenset({
@@ -157,8 +157,13 @@ def validate_diagnostics(value):
             return None
         if version == 3 and subtype != "continuation_filter_mismatch":
             return None
+    if disposition == "terminal_boundary_checked" and (
+            version != 2 or complete is not True or type(items) is not int or items < 1
+            or type(last) is not int or last >= 100 or type(pages) is not int
+            or pages + (1 if last == 0 else 2) > 30):
+        return None
     if status == "complete":
-        if (subtype != "none" or disposition != "terminal_no_next" or complete is not True
+        if (subtype != "none" or disposition not in ("terminal_no_next", "terminal_boundary_checked") or complete is not True
                 or not _integer(pages, 30) or pages < 1 or not _integer(items, 3000)
                 or not _integer(last, 100)):
             return None
@@ -172,7 +177,7 @@ def validate_diagnostics(value):
         return None
     if disposition == "continuation_rejected" and complete is not False:
         return None
-    if complete is True and disposition != "terminal_no_next":
+    if complete is True and disposition not in ("terminal_no_next", "terminal_boundary_checked"):
         return None
     keys = (
         "schema_version", "status", "failure_subtype", "pagination_disposition",

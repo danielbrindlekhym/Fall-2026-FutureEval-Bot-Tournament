@@ -107,7 +107,8 @@ class Metaculus:
         last_page_items = pages[-1].get("count", 0) if pages else 0
         return {"pages_completed": pages_completed, "items_received": items_received,
                 "last_page_items": last_page_items, "pagination_disposition": self.inventory_pagination_disposition,
-                "pagination_complete": self.inventory_pagination_disposition == "terminal_no_next"}
+                "pagination_complete": self.inventory_pagination_disposition in (
+                    "terminal_no_next", "terminal_boundary_checked")}
 
     def _pagination_failure(self, subtype, disposition="continuation_rejected", *,
                             filter_mismatch_shape=None):
@@ -118,7 +119,11 @@ class Metaculus:
             progress["items_received"], progress["last_page_items"], filter_mismatch_shape)
 
     def posts(self, project: int, *, statuses: list[str] | None = None) -> list[dict]:
-        params = {"tournaments": project, "include_descriptions": "true", "with_cp": "false", "limit": 100, "offset": 0,
+        # The feed echoes these response defaults in next URLs. Request them
+        # explicitly so every continuation still has to match our exact query.
+        params = {"include_coherence": "false", "include_cp_history": "false",
+                  "include_cp_scores": "false", "include_movements": "false",
+                  "tournaments": project, "include_descriptions": "true", "with_cp": "false", "limit": 100, "offset": 0,
                   "order_by": "scheduled_close_time"}
         if statuses:
             params["statuses"] = statuses
@@ -129,6 +134,7 @@ class Metaculus:
         seen_offsets = {params["offset"]}
         origin = urlsplit(self.BASE)
         expected_path = origin.path.rstrip("/") + "/posts/"
+        boundary = None
         for page in range(30):
             offset = params["offset"]
             try:
@@ -148,8 +154,12 @@ class Metaculus:
                 self._pagination_failure("response_post_shape", "response_shape_failed")
             next_url = data.get("next")
             has_next = "next" not in data or next_url is not None
-            self.feed_pages.append({"offset": offset, "count": len(results), "has_next": has_next})
-            posts.extend(results)
+            if boundary is None:
+                self.feed_pages.append({"offset": offset, "count": len(results), "has_next": has_next})
+            elif not has_next or (boundary == "empty" and results):
+                self._pagination_failure("continuation_offset_invalid")
+            if boundary is None:
+                posts.extend(results)
             if not has_next:
                 self.inventory_pagination_disposition = "terminal_no_next"
                 return posts
@@ -193,6 +203,29 @@ class Metaculus:
             next_offset = int(offsets[0])
             if next_offset <= offset or next_offset in seen_offsets:
                 self._pagination_failure("continuation_repeated_or_nonadvancing")
+            # CountlessLimitOffsetPagination advertises offset + limit even
+            # after exhaustion. Never jump over the end of a short page.
+            if boundary is not None or (len(results) < params["limit"]
+                                        and next_offset == offset + params["limit"]):
+                if not posts or next_offset != offset + params["limit"]:
+                    self._pagination_failure("continuation_offset_invalid")
+                if boundary == "overlap":
+                    if (len(results) != 1 or type(results[0].get("id")) is not int
+                            or results[0]["id"] != posts[-1]["id"]):
+                        self._pagination_failure("continuation_offset_invalid")
+                    self.feed_pages[-1]["boundary_checked"] = True
+                    self.inventory_pagination_disposition = "terminal_boundary_checked"
+                    return posts
+                if boundary is None:
+                    ids = [post.get("id") for post in posts]
+                    if (any(type(i) is not int or i <= 0 for i in ids)
+                            or len(set(ids)) != len(ids) or len(posts) != offset + len(results)):
+                        self._pagination_failure("response_post_shape", "response_shape_failed")
+                # Check for zero rows exactly at N and only the last post
+                # at N-1. Both probes consume the existing 30-request cap.
+                boundary = "empty" if results else "overlap"
+                params["offset"] = len(posts) if results else len(posts) - 1
+                continue
             if next_offset != offset + len(results):
                 self._pagination_failure("continuation_offset_invalid")
             seen_offsets.add(next_offset)

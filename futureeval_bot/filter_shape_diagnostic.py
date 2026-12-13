@@ -15,8 +15,10 @@ SCHEMA_VERSION = 3
 MAX_URL_BYTES = 8192
 MAX_FIELDS = 64
 MAX_EXPECTED_PAIRS = 64
+# Schema v3 caps individual mismatch counters at five.
 MAX_KNOWN_KEY_COUNT = 5
 EXPECTED_FILTER_KEYS = frozenset({
+    "include_coherence", "include_cp_history", "include_cp_scores", "include_movements",
     "tournaments", "include_descriptions", "with_cp", "limit", "order_by",
 })
 

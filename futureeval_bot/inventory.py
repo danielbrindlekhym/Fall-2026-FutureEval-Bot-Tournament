@@ -92,7 +92,11 @@ def release_inventory(posts, pages, checked_at, previous=None):
                 or page['offset'] < 0 or page['count'] < 0):
             raise ValueError('Invalid release pagination evidence')
         safe_pages.append({key:page[key] for key in ('offset','count','has_next')})
-    page_complete = bool(safe_pages) and not safe_pages[-1]['has_next']
+        if page.get('boundary_checked') is True:
+            safe_pages[-1]['boundary_checked'] = True
+    page_complete = bool(safe_pages) and (not safe_pages[-1]['has_next'] or (
+        bool(posts) and safe_pages[-1].get('boundary_checked') is True
+        and safe_pages[-1]['count'] < 100))
     page_complete = page_complete and safe_pages[0]['offset'] == 0 and all(
         b['offset'] == a['offset'] + a['count'] for a,b in zip(safe_pages,safe_pages[1:]))
     page_complete = page_complete and sum(page['count'] for page in safe_pages) == len(posts)

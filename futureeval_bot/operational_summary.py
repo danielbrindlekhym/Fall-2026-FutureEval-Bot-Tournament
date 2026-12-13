@@ -82,7 +82,7 @@ _DIAGNOSTIC_FAILURES = {
     "other_inventory", "unknown",
 }
 _DIAGNOSTIC_DISPOSITIONS = {
-    "not_started", "terminal_no_next", "next_validated", "continuation_rejected",
+    "not_started", "terminal_no_next", "terminal_boundary_checked", "next_validated", "continuation_rejected",
     "request_failed", "response_shape_failed", "page_limit_reached", "unknown",
 }
 _DIAGNOSTIC_BINDING_KEYS = {
@@ -169,8 +169,13 @@ def _valid_diagnostics(value: object) -> dict | None:
     if pages == 0 and ((items is not None and items != 0) or (last is not None and last != 0)):
         return None
     status, subtype, disposition = value["status"], value["failure_subtype"], value["pagination_disposition"]
+    if disposition == "terminal_boundary_checked" and (
+            version != 2 or complete is not True or type(items) is not int or items < 1
+            or type(last) is not int or last >= 100 or type(pages) is not int
+            or pages + (1 if last == 0 else 2) > 30):
+        return None
     if status == "complete":
-        if (subtype != "none" or disposition != "terminal_no_next" or complete is not True
+        if (subtype != "none" or disposition not in ("terminal_no_next", "terminal_boundary_checked") or complete is not True
                 or type(pages) is not int or pages < 1 or type(items) is not int or type(last) is not int):
             return None
     elif status == "unknown":
@@ -183,7 +188,7 @@ def _valid_diagnostics(value: object) -> dict | None:
         return None
     if disposition == "continuation_rejected" and complete is not False:
         return None
-    if complete is True and disposition != "terminal_no_next":
+    if complete is True and disposition not in ("terminal_no_next", "terminal_boundary_checked"):
         return None
     shape = value.get("filter_mismatch_shape")
     if version in (2, 3):

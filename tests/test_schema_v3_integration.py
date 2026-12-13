@@ -89,6 +89,10 @@ def test_real_api_mismatch_attaches_count_only_shape_and_stops_before_next_reque
     remote.feed_pages = []
     calls = []
     pairs = [
+        ("include_coherence", "false"),
+        ("include_cp_history", "false"),
+        ("include_cp_scores", "false"),
+        ("include_movements", "false"),
         ("tournaments", "33121"),
         ("with_cp", "false"),
         ("limit", "100"),
@@ -114,8 +118,8 @@ def test_real_api_mismatch_attaches_count_only_shape_and_stops_before_next_reque
 
     assert len(calls) == 1, "mismatch must stop before any continuation request"
     assert shape["schema_version"] == 3 and shape["status"] == "available"
-    assert shape["expected_pair_count"] == 5
-    assert shape["actual_pair_count"] == 8
+    assert shape["expected_pair_count"] == 9
+    assert shape["actual_pair_count"] == 12
     assert shape["missing_expected_key_count"] == 1
     assert shape["repeated_expected_key_excess_count"] == 2
     assert shape["shared_key_value_mismatch_count"] == 2
