@@ -252,7 +252,7 @@ def test_export_error_preserves_actual_job_success_or_failure(tmp_path, monkeypa
         assert state.job(71)['phase'] == ('prepared' if submission_fails else 'verified')
         assert result['release_inventory_counts']['status'] == 'unavailable'
         assert state.meta('full_feed_reconciled') == saved
-        assert state.meta('last_run')['questions_considered'] == (0 if submission_fails else 1)
+        assert state.meta('last_run')['questions_considered'] == 1
         assert state.summary()['reserved_model_calls'] == 0
     finally:
         state.close()

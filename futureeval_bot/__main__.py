@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 
 from .api import FreeModel, Metaculus, ServiceError, reconcile_and_submit
 from .core import SUPPORTED, Config, Contract, State, canonical, run_lock, source_hashes, timestamp, utcnow
-from .forecast import NoValidatedForecast, prepare
+from .forecast import NoValidatedForecast, may_recover_saved_sample, prepare
 from .research import research
 from .cloud import configured_cloud
 from .inventory import release_inventory, inventory_counts
@@ -111,6 +111,7 @@ def run(config: Config, state: State, remote, model, *, practice=False, max_ques
                 inventory.failed("state_write_failed")
                 raise
     work = []
+    incomplete_counts = {} if practice else None
     try:
         for job in state.jobs(project):
             if job["phase"] in {"verified", "external_forecast", "missed"}:
@@ -121,21 +122,41 @@ def run(config: Config, state: State, remote, model, *, practice=False, max_ques
             if job["payload"]:
                 work.append((0, contract, job))
             elif contract.question_id in wanted:
-                work.append((1, contract, job))
+                priority = 1
+                if incomplete_counts is None:
+                    incomplete_counts = state.incomplete_reservation_counts(project)
+                reserved = incomplete_counts.get(contract.question_id, 0)
+                if reserved:
+                    try:
+                        frozen = Config(**json.loads(job["config"]))
+                    except (TypeError, ValueError, AttributeError):
+                        frozen = None  # Keep normal per-job error handling.
+                    if (frozen is not None and reserved >= frozen.max_calls_per_question
+                            and not may_recover_saved_sample(state, contract)):
+                        priority = 2
+                work.append((priority, contract, job))
     except Exception:
         inventory.failed("state_read_failed")
         raise
     work.sort(key=lambda item: (item[0], timestamp(item[1].close_time), item[1].question_id))
+    limit = max_questions or config.max_questions_per_run
+    frozen_work = [item for item in work if item[0] == 0]
+    fresh_work = [item for item in work if item[0] == 1]
+    if fresh_work and limit > 0 and len(frozen_work) >= limit:
+        # Reserve one slot for normal-priority work. If all of it skips,
+        # the deferred recovery work can use the slot without a second attempt.
+        work = (frozen_work[:limit - 1] + fresh_work + frozen_work[limit - 1:]
+                + [item for item in work if item[0] == 2])
     attempted, failures = 0, []
     for _, contract, job in work:
-        if attempted >= (max_questions or config.max_questions_per_run):
+        if attempted >= limit:
             break
         try:
             if job["payload"]:
+                attempted += 1
                 reconcile_and_submit(state, remote, contract.question_id,
                                      workflow_run_id=workflow_run_id,
                                      workflow_run_attempt=workflow_run_attempt)
-                attempted += 1
                 continue
             # Configurations are frozen per question, so a blocked model set can
             # defer this job without suppressing a later job with other free models.
@@ -143,28 +164,44 @@ def run(config: Config, state: State, remote, model, *, practice=False, max_ques
             if model.rate_limit_circuit_open(job_config):
                 model.rate_limit_circuit_opened = True
                 continue  # Defer this job while still reconciling later frozen payloads.
-            if not contract.forecastable() or contract.remaining() <= config.deadline_reserve_seconds:
+            reserve = max(config.deadline_reserve_seconds, job_config.deadline_reserve_seconds)
+            if not contract.forecastable():
                 state.update(contract.question_id, phase="missed", error="Insufficient time before close")
+                continue
+            remaining = contract.remaining()
+            if remaining <= reserve:
+                # Preserve the existing current-reserve disposition for untouched
+                # jobs; a saved call may still be recoverable, so retain it.
+                if remaining <= config.deadline_reserve_seconds and not state.call_count(contract.question_id):
+                    state.update(contract.question_id, phase="missed", error="Insufficient time before close")
                 continue
             # Respect a pre-existing server submission even if local state was lost.
             if remote.forecasts(contract.question_id):
                 state.update(contract.question_id, phase="external_forecast", error="Server forecast predates saved payload; skipped")
                 continue
+            seconds = min(job_config.question_budget_seconds, contract.remaining() - reserve)
+            if seconds <= 0 or not contract.forecastable():
+                continue
             attempted += 1
-            # Freeze each job's configuration from initial discovery.
-            previous_config = model.config
-            model.config = job_config
-            seconds = min(job_config.question_budget_seconds, contract.remaining() - job_config.deadline_reserve_seconds)
             stop_at = time.monotonic() + seconds
             if job["research"]:
                 evidence = json.loads(job["research"])
             else:
                 state.set_operation_stage("research")
+                if contract.remaining() <= reserve:
+                    continue
                 clarifications = remote.comments(contract.post_id, staff=True)
+                if contract.remaining() <= reserve:
+                    continue
                 contract = replace(contract, staff_clarifications=[c.get("text", "") for c in clarifications])
                 evidence = research(contract, job_config, min(stop_at - 30, time.monotonic() + 75))
                 evidence["staff_clarifications"] = contract.staff_clarifications
                 state.update(contract.question_id, research=canonical(evidence), phase="researched")
+            if contract.remaining() <= reserve:
+                continue
+            # Freeze each job's configuration from initial discovery.
+            previous_config = model.config
+            model.config = job_config
             state.set_operation_stage("forecast_validation")
             prepare(state, contract, job_config, model, evidence, stop_at)
             model.config = previous_config

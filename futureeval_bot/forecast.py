@@ -215,6 +215,26 @@ def aggregate(contract: Contract, payloads: list[dict]) -> dict:
     return result
 
 
+SAMPLE_VALIDATION_ERRORS = (ValueError, KeyError, TypeError, IndexError, OverflowError)
+
+
+def may_recover_saved_sample(state: State, contract: Contract) -> bool:
+    try:
+        for call in state.completed_calls(contract.question_id):
+            if call["cost"] != 0:
+                continue
+            if contract.kind not in {"binary", "multiple_choice"}:
+                return True
+            try:
+                parse_sample(contract, json.loads(call["response"]))
+            except SAMPLE_VALIDATION_ERRORS:
+                continue
+            return True
+    except Exception:
+        return True
+    return False
+
+
 def prepare(state: State, contract: Contract, config: Config, model, evidence: dict, stop_at: float):
     if state.job(contract.question_id)["payload"]:
         return
@@ -241,7 +261,7 @@ def prepare(state: State, contract: Contract, config: Config, model, evidence: d
                     pass  # Observability cannot change forecasting or correction prompts.
                 payload, reason = parse_sample(contract, decoded)
                 valid.append({"payload": payload, "reasoning": reason, "model": call["model"], "call_id": call["id"]})
-            except (ValueError, KeyError, TypeError, IndexError, OverflowError) as error:
+            except SAMPLE_VALIDATION_ERRORS as error:
                 code = failure_category(error, "validation")
                 validation_failures[code] = validation_failures.get(code, 0) + 1
                 errors.append(type(error).__name__ + ": " + str(error)[:180])
