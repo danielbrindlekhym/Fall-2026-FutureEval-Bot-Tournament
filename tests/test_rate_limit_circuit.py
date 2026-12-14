@@ -286,6 +286,9 @@ class RateLimitLoopTests(unittest.TestCase):
             def discover(self, contract, config):
                 pass
 
+            def incomplete_reservation_counts(self, project):
+                return {}
+
             def jobs(self, project):
                 return jobs
 
@@ -404,6 +407,9 @@ class RateLimitLoopTests(unittest.TestCase):
 
             def discover(self, *args):
                 pass
+
+            def incomplete_reservation_counts(self, project):
+                return {}
 
             def jobs(self, project):
                 return [frozen_job]
