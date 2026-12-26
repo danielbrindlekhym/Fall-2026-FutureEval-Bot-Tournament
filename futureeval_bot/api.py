@@ -15,6 +15,23 @@ from .readiness import ReadinessStopped, check as check_readiness
 from .filter_shape_diagnostic import classify_filter_drift
 
 
+class _ReceiptFloat(float):
+    """Keep the wire value for cost comparison; retain normal float JSON types."""
+    def __new__(cls, wire_value):
+        value = super().__new__(cls, wire_value)
+        value.wire_value = wire_value
+        return value
+
+
+def _unique_receipt_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate key in provider cost evidence")
+        result[key] = value
+    return result
+
+
 class ServiceError(RuntimeError):
     pass
 
@@ -595,33 +612,37 @@ class FreeModel:
         try:
             self.state.set_operation_stage("model_request")
             response = self.session.post(self.BASE + "/chat/completions", json=body,
-                timeout=min(timeout, self.config.model_timeout_seconds))
+                timeout=min(timeout, self.config.model_timeout_seconds), allow_redirects=False)
         except requests.RequestException:
-            self.state.release_cost_receipt_guard(call_id)
-            raise ServiceError("Free model transport failed; call reservation retained") from None
-        if not response.ok:
-            self.state.release_cost_receipt_guard(call_id)
+            # The provider may have received the request; keep the durable receipt guard.
+            raise ServiceError("Free model transport failed; cost receipt remains unconfirmed") from None
+        if not 200 <= response.status_code < 300:
+            # HTTP status alone cannot prove zero cost or rate-limit scope.
+            # Leave the durable guard in place, including on rate limiting.
             if response.status_code == 429:
                 self._rate_limited_models.add(model)
                 if self.rate_limit_circuit_open():
                     self.rate_limit_circuit_opened = True
             raise ServiceError(f"Free model returned HTTP {response.status_code}; no paid fallback")
         try:
-            data = response.json()
+            data = response.json(object_pairs_hook=_unique_receipt_object, parse_float=_ReceiptFloat)
             if not isinstance(data, dict) or not isinstance(data.get("usage", {}), dict):
                 raise ValueError("Invalid completion cost schema")
             cost = data.get("usage", {}).get("cost")
-            if cost is None and data.get("id"):
-                receipt = self.session.get(self.BASE + "/generation", params={"id": data["id"]}, timeout=20)
-                if not receipt.ok:
+            if cost is None and isinstance(data.get("id"), str) and data["id"] and data["id"].strip() == data["id"]:
+                receipt = self.session.get(self.BASE + "/generation", params={"id": data["id"]},
+                    timeout=20, allow_redirects=False)
+                if not 200 <= receipt.status_code < 300:
                     raise ValueError("Cost receipt unavailable")
-                receipt_data = receipt.json()
+                receipt_data = receipt.json(object_pairs_hook=_unique_receipt_object, parse_float=_ReceiptFloat)
                 if not isinstance(receipt_data, dict) or not isinstance(receipt_data.get("data"), dict):
                     raise ValueError("Invalid receipt schema")
+                if receipt_data["data"].get("id") != data["id"]:
+                    raise ValueError("Receipt generation identity mismatch")
                 cost = receipt_data["data"].get("total_cost")
             if isinstance(cost, bool) or not isinstance(cost, (str, int, float)):
                 raise ValueError("Invalid receipt cost")
-            amount = Decimal(str(cost))
+            amount = Decimal(cost.wire_value if isinstance(cost, _ReceiptFloat) else str(cost))
             if not amount.is_finite():
                 raise ValueError("Nonfinite receipt cost")
             recorded_cost = float(amount)

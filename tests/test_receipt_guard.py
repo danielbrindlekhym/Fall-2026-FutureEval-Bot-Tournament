@@ -8,15 +8,16 @@ import requests
 
 from futureeval_bot.api import FreeModel, ServiceError
 from futureeval_bot.core import Config, State
+from futureeval_bot.cloud import CloudState, snapshot
 
 PRIVATE = 'synthetic-private-response-never-in-errors'
 
 
 def reply(data=None, *, error=None, ok=True):
-    def decode():
+    def decode(**kwargs):
         if error:
             raise error
-        return data
+        return json.loads(json.dumps(data), **kwargs)
     return SimpleNamespace(ok=ok, status_code=200 if ok else 503, json=decode)
 
 
@@ -34,6 +35,8 @@ class Session:
     def get(self, *args, **kwargs):
         self.gets += 1
         assert kwargs['timeout'] == 20
+        assert kwargs['allow_redirects'] is False
+        assert kwargs['params'] == {'id': 'synthetic-generation'}
         if isinstance(self.receipt, BaseException):
             raise self.receipt
         return self.receipt
@@ -72,7 +75,7 @@ def blocked_next(state, session):
     'Infinity', float('inf'), -1, .01, '1e-999', '1e999'])
 @pytest.mark.parametrize('inline', [True, False])
 def test_invalid_cost_never_allows_another_post(state, bad, inline):
-    session = Session(completion(bad) if inline else completion(), reply({'data': {'total_cost': bad}}))
+    session = Session(completion(bad) if inline else completion(), reply({'data': {'id': 'synthetic-generation', 'total_cost': bad}}))
     if inline and bad is None:
         session.receipt = reply({'data': {}})
     with pytest.raises(ServiceError) as caught:
@@ -80,6 +83,18 @@ def test_invalid_cost_never_allows_another_post(state, bad, inline):
     assert PRIVATE not in str(caught.value) and 'private-bad-cost' not in str(caught.value)
     assert state.call_count(1) == 1 and state.meta('cost_guard_halt')
     json.dumps(state.meta('cost_guard_halt'), allow_nan=False)
+    assert session.gets == int(not inline or bad is None)
+    expected = ("started", None)
+    if type(bad) in (int, float) and bad in (-1, .01):
+        expected = ("done", bad)
+    elif isinstance(bad, str) and bad in ("1e-999", "1e999"):
+        expected = ("done", None)
+    reopened = State(state.path)
+    try:
+        assert tuple(reopened.db.execute("SELECT status, cost FROM calls").fetchone()) == expected
+        assert reopened.meta('cost_guard_halt')
+    finally:
+        reopened.close()
     blocked_next(state, session)
 
 
@@ -93,6 +108,8 @@ def test_receipt_failures_halt_and_survive_sqlite_restart(state, receipt):
     reopened = State(state.path)
     try:
         assert reopened.call_count(1) == 1 and reopened.meta('cost_guard_halt')
+        assert session.gets == 1
+        assert tuple(reopened.db.execute("SELECT status, cost FROM calls").fetchone()) == ("started", None)
         blocked_next(reopened, session)
     finally:
         reopened.close()
@@ -112,13 +129,20 @@ def test_malformed_completion_body_is_halted(state, response):
 def test_confirmed_zero_clears_guard_only_with_saved_response(state, cost, inline):
     snapshots = []
     state.checkpoint = lambda s: snapshots.append(s.db.serialize())
-    session = Session(completion(cost) if inline else completion(), reply({'data': {'total_cost': cost}}))
+    session = Session(completion(cost) if inline else completion(), reply({'data': {'id': 'synthetic-generation', 'total_cost': cost}}))
     m = model(state, session)
     for index in range(2):
         assert m.complete(1, 'synthetic', index, 30)['usage'] is not None
     assert session.posts == 2 and session.gets == (0 if inline else 2)
     assert state.call_count(1) == 2 and state.meta('cost_guard_halt') is None
     assert not state.cost_receipt_halted
+    reopened = State(state.path)
+    try:
+        assert [tuple(row) for row in reopened.db.execute("SELECT status, cost FROM calls")] == [
+            ("done", 0.0), ("done", 0.0)]
+        assert not reopened.meta('cost_guard_halt')
+    finally:
+        reopened.close()
     assert len(snapshots) == 4  # Same two durable saves/call as before.
     for i, snapshot in enumerate(snapshots):
         db = sqlite3.connect(':memory:')
@@ -132,16 +156,35 @@ def test_confirmed_zero_clears_guard_only_with_saved_response(state, cost, inlin
             db.close()
 
 
-@pytest.mark.parametrize('completion_failure', [requests.Timeout(PRIVATE), reply(ok=False)])
-def test_handled_completion_transport_policy_is_preserved(state, completion_failure):
+@pytest.mark.parametrize('completion_failure', [requests.ConnectTimeout(PRIVATE), reply(ok=False)])
+def test_handled_completion_transport_policy_is_preserved(state, completion_failure, tmp_path):
     session = Session(completion_failure)
-    m = model(state, session)
-    for index in range(2):
-        with pytest.raises(ServiceError):
-            m.complete(1, 'synthetic', index, 30)
-    assert session.posts == 2 and state.call_count(1) == 2
-    assert not state.meta('cost_guard_halt') and not state.cost_receipt_halted
-    assert state.summary()['calls_without_cost_receipt'] == 2
+    saves = []
+    state.checkpoint = lambda current: saves.append(snapshot(current.db))
+    expected_error = ("cost receipt remains unconfirmed" if isinstance(completion_failure, requests.ConnectTimeout)
+                      else "HTTP 503")
+    with pytest.raises(ServiceError, match=expected_error):
+        model(state, session).complete(1, 'synthetic', 0, 30)
+    assert len(saves) == 1 and session.posts == 1 and session.gets == 0
+    assert tuple(state.db.execute("SELECT status, cost FROM calls").fetchone()) == ("started", None)
+    marker = state.meta('cost_guard_halt')
+    assert marker["reason"] == "pending_zero_cost_receipt"
+    assert state.cost_receipt_halted
+    with pytest.raises(ServiceError, match="Cost guard is halted"):
+        model(state, session).complete(2, 'synthetic', 0, 30)
+    with pytest.raises(RuntimeError, match="Cost receipt guard is halted"):
+        state.reserve_call(2, 'test/model:free', Config(), cost_receipt_guard=True)
+    assert session.posts == 1 and state.call_count(2) == 0
+
+    path = tmp_path / "restored-checkpoint.db"
+    CloudState.restore(SimpleNamespace(read=lambda: saves[0]), path)
+    reopened = State(path)
+    try:
+        assert reopened.meta('cost_guard_halt') == marker
+        assert reopened.call_count(1) == 1
+        blocked_next(reopened, session)
+    finally:
+        reopened.close()
 
 
 def test_interrupted_request_keeps_prospective_marker_on_restart(state):
@@ -248,20 +291,6 @@ def test_reservation_transaction_failure_never_sends(state):
     assert session.posts == 0 and state.call_count(1) == 0
 
 
-def test_transport_guard_release_checkpoint_failure_stays_halted(state):
-    saves = []
-    def checkpoint(s):
-        if saves:
-            raise RuntimeError('synthetic guard release checkpoint failed')
-        saves.append(s.db.serialize())
-    state.checkpoint = checkpoint
-    session = Session(requests.Timeout(PRIVATE))
-    with pytest.raises(RuntimeError):
-        model(state, session).complete(1, 'synthetic', 0, 30)
-    assert state.cost_receipt_halted and state.call_count(1) == 1
-    blocked_next(state, session)
-
-
 def test_unserializable_success_response_keeps_durable_guard(state):
     data = completion(0).json()
     data['synthetic_invalid_field'] = float('nan')
@@ -291,3 +320,31 @@ def test_uncertain_checkpoint_that_applied_zero_record_is_safe_after_restore(sta
         assert restored.call_count(1) == 1
     finally:
         restored.close()
+
+
+@pytest.mark.parametrize("prior", ["legacy_unknown", "confirmed_zero"])
+def test_restored_reservation_gate(state, prior, tmp_path):
+    config = Config(models=['test/model:free'])
+    if prior == "legacy_unknown":
+        state.reserve_call(7, config.models[0], config)
+    elif prior == "confirmed_zero":
+        model(state, Session(completion(0))).complete(7, 'synthetic', 0, 30)
+    assert state.meta('cost_guard_halt') is None
+    previous = [tuple(row) for row in state.db.execute("SELECT id,status,cost FROM calls ORDER BY id")]
+    assert len(previous) == 1
+    session = Session(completion(0))
+    path = tmp_path / "restored-checkpoint.db"
+    CloudState.restore(SimpleNamespace(read=lambda: snapshot(state.db)), path)
+    reopened = State(path)
+    try:
+        if prior == "confirmed_zero":
+            model(reopened, session).complete(8, 'synthetic', 0, 30)
+            assert session.posts == 1 and reopened.call_count(8) == 1
+        else:
+            with pytest.raises(RuntimeError, match="Restored model reservation"):
+                model(reopened, session).complete(8, 'synthetic', 0, 30)
+            assert session.posts == 0 and reopened.call_count(8) == 0
+        row = reopened.db.execute("SELECT id,status,cost FROM calls WHERE id=?", (previous[0][0],)).fetchone()
+        assert tuple(row) == previous[0]
+    finally:
+        reopened.close()

@@ -6,6 +6,7 @@ import json
 import hashlib
 import tempfile
 import unittest
+
 from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
@@ -54,6 +55,14 @@ class InventoryDiagnosticsTests(unittest.TestCase):
             failed = {**good, "status": "failed", "failure_subtype": subtype,
                       "pagination_disposition": "unknown", "pagination_complete": None}
             self.assertIsNotNone(validate_diagnostics(failed), subtype)
+        self.assertEqual(validate_diagnostics(UNKNOWN_DIAGNOSTICS), UNKNOWN_DIAGNOSTICS)
+        partial = {**good, "status": "partial", "failure_subtype": "continuation_missing",
+                   "pagination_disposition": "continuation_rejected", "pages_completed": 1,
+                   "items_received": 10, "last_page_items": 10, "pagination_complete": False}
+        self.assertEqual(validate_diagnostics(partial), partial)
+
+    def _test_schema_enum_null_bounds_and_complete_semantics(self, variant):
+        good = self.good_complete()
         invalid = [
             {**good, "schema_version": True},
             {**good, "status": ["complete"]},
@@ -72,14 +81,8 @@ class InventoryDiagnosticsTests(unittest.TestCase):
              "pagination_complete": False},
             {**good, "status": "partial", "pagination_complete": True},
         ]
-        for value in invalid:
-            with self.subTest(value=value):
-                self.assertIsNone(validate_diagnostics(value))
-        self.assertEqual(validate_diagnostics(UNKNOWN_DIAGNOSTICS), UNKNOWN_DIAGNOSTICS)
-        partial = {**good, "status": "partial", "failure_subtype": "continuation_missing",
-                   "pagination_disposition": "continuation_rejected", "pages_completed": 1,
-                   "items_received": 10, "last_page_items": 10, "pagination_complete": False}
-        self.assertEqual(validate_diagnostics(partial), partial)
+        value = invalid[variant]
+        self.assertIsNone(validate_diagnostics(value))
 
     def test_exact_operation_binding_and_unknown_fallback(self):
         binding = {
@@ -130,7 +133,7 @@ class InventoryDiagnosticsTests(unittest.TestCase):
         params["offset"] = offset
         return "https://www.metaculus.com/api/posts/?" + urlencode(params)
 
-    def test_every_invalid_continuation_fails_closed_after_one_page(self):
+    def _test_every_invalid_continuation_fails_closed_after_one_page(self, variant):
         cases = [
             ("missing-next", {}, "continuation_missing"),
             ("empty-next", {"next": ""}, "continuation_missing"),
@@ -145,19 +148,18 @@ class InventoryDiagnosticsTests(unittest.TestCase):
             ("repeat", {"next": self._continuation(0)}, "continuation_repeated_or_nonadvancing"),
             ("gap", {"next": self._continuation(50)}, "continuation_offset_invalid"),
         ]
-        for name, extra, subtype in cases:
-            with self.subTest(name=name):
-                page = {"results": [{"question": {"type": "binary"}}], **extra}
-                remote = self._remote(page)
-                with self.assertRaises(FeedPaginationIncomplete) as caught:
-                    remote.posts(33121)
-                self.assertEqual(caught.exception.failure_subtype, subtype)
-                self.assertEqual(caught.exception.pagination_disposition, "continuation_rejected")
-                self.assertEqual(caught.exception.pages_completed, 1)
-                self.assertEqual(caught.exception.items_received, 1)
-                self.assertEqual(len(remote.feed_pages), 1)
+        (name, extra, subtype) = cases[variant]
+        page = {"results": [{"question": {"type": "binary"}}], **extra}
+        remote = self._remote(page)
+        with self.assertRaises(FeedPaginationIncomplete) as caught:
+            remote.posts(33121)
+        self.assertEqual(caught.exception.failure_subtype, subtype)
+        self.assertEqual(caught.exception.pagination_disposition, "continuation_rejected")
+        self.assertEqual(caught.exception.pages_completed, 1)
+        self.assertEqual(caught.exception.items_received, 1)
+        self.assertEqual(len(remote.feed_pages), 1)
 
-    def test_filter_mismatch_shape_distinguishes_structure_without_values(self):
+    def _test_filter_mismatch_shape_distinguishes_structure_without_values(self, variant):
         base = self._continuation(100)
         cases = [
             ("key", base.replace("with_cp=false", "extra=false"),
@@ -179,15 +181,14 @@ class InventoryDiagnosticsTests(unittest.TestCase):
               "shared_key_value_mismatch_count": 1, "unknown_key_pair_count": 0,
               "mismatch_detected": True, "continuation_allowed": False}),
         ]
-        for name, next_url, expected_shape in cases:
-            with self.subTest(name=name):
-                remote = self._remote({"results": [{"question": {"type": "binary"}}], "next": next_url})
-                with self.assertRaises(FeedPaginationIncomplete) as caught:
-                    remote.posts(33121)
-                self.assertEqual(caught.exception.failure_subtype, "continuation_filter_mismatch")
-                self.assertEqual(caught.exception.filter_mismatch_shape, expected_shape)
-                self.assertEqual(remote.inventory_progress()["pages_completed"], 1)
-                self.assertEqual(remote.inventory_progress()["pagination_complete"], False)
+        (name, next_url, expected_shape) = cases[variant]
+        remote = self._remote({"results": [{"question": {"type": "binary"}}], "next": next_url})
+        with self.assertRaises(FeedPaginationIncomplete) as caught:
+            remote.posts(33121)
+        self.assertEqual(caught.exception.failure_subtype, "continuation_filter_mismatch")
+        self.assertEqual(caught.exception.filter_mismatch_shape, expected_shape)
+        self.assertEqual(remote.inventory_progress()["pages_completed"], 1)
+        self.assertEqual(remote.inventory_progress()["pagination_complete"], False)
 
     def test_decoded_equivalent_filter_is_accepted_and_pair_counts_are_bounded(self):
         encoded = self._continuation(1).replace(
@@ -529,6 +530,93 @@ class InventoryDiagnosticsTests(unittest.TestCase):
             "schema_version", "status", "failure_subtype", "pagination_disposition",
             "pages_completed", "items_received", "last_page_items", "pagination_complete"})
         self.assertNotIn("operation_id", json.dumps(summary["inventory_diagnostics"]))
+
+    def test_schema_enum_null_bounds_and_complete_semantics_variant__bool_version(self):
+        self._test_schema_enum_null_bounds_and_complete_semantics(0)
+
+    def test_schema_enum_null_bounds_and_complete_semantics_variant__list_status(self):
+        self._test_schema_enum_null_bounds_and_complete_semantics(1)
+
+    def test_schema_enum_null_bounds_and_complete_semantics_variant__raw_failure(self):
+        self._test_schema_enum_null_bounds_and_complete_semantics(2)
+
+    def test_schema_enum_null_bounds_and_complete_semantics_variant__raw_disposition(self):
+        self._test_schema_enum_null_bounds_and_complete_semantics(3)
+
+    def test_schema_enum_null_bounds_and_complete_semantics_variant__negative_pages(self):
+        self._test_schema_enum_null_bounds_and_complete_semantics(4)
+
+    def test_schema_enum_null_bounds_and_complete_semantics_variant__too_many_pages(self):
+        self._test_schema_enum_null_bounds_and_complete_semantics(5)
+
+    def test_schema_enum_null_bounds_and_complete_semantics_variant__too_many_items(self):
+        self._test_schema_enum_null_bounds_and_complete_semantics(6)
+
+    def test_schema_enum_null_bounds_and_complete_semantics_variant__oversized_page(self):
+        self._test_schema_enum_null_bounds_and_complete_semantics(7)
+
+    def test_schema_enum_null_bounds_and_complete_semantics_variant__page_exceeds_items(self):
+        self._test_schema_enum_null_bounds_and_complete_semantics(8)
+
+    def test_schema_enum_null_bounds_and_complete_semantics_variant__items_exceed_pages(self):
+        self._test_schema_enum_null_bounds_and_complete_semantics(9)
+
+    def test_schema_enum_null_bounds_and_complete_semantics_variant__int_completeness(self):
+        self._test_schema_enum_null_bounds_and_complete_semantics(10)
+
+    def test_schema_enum_null_bounds_and_complete_semantics_variant__extra_key(self):
+        self._test_schema_enum_null_bounds_and_complete_semantics(11)
+
+    def test_schema_enum_null_bounds_and_complete_semantics_variant__complete_unknown_failure(self):
+        self._test_schema_enum_null_bounds_and_complete_semantics(12)
+
+    def test_schema_enum_null_bounds_and_complete_semantics_variant__complete_rejected_continuation(self):
+        self._test_schema_enum_null_bounds_and_complete_semantics(13)
+
+    def test_schema_enum_null_bounds_and_complete_semantics_variant__partial_complete(self):
+        self._test_schema_enum_null_bounds_and_complete_semantics(14)
+
+    def test_every_invalid_continuation_fails_closed_after_one_page__missing_next(self):
+        self._test_every_invalid_continuation_fails_closed_after_one_page(0)
+
+    def test_every_invalid_continuation_fails_closed_after_one_page__empty_next(self):
+        self._test_every_invalid_continuation_fails_closed_after_one_page(1)
+
+    def test_every_invalid_continuation_fails_closed_after_one_page__fragment(self):
+        self._test_every_invalid_continuation_fails_closed_after_one_page(2)
+
+    def test_every_invalid_continuation_fails_closed_after_one_page__missing_query(self):
+        self._test_every_invalid_continuation_fails_closed_after_one_page(3)
+
+    def test_every_invalid_continuation_fails_closed_after_one_page__wrong_origin(self):
+        self._test_every_invalid_continuation_fails_closed_after_one_page(4)
+
+    def test_every_invalid_continuation_fails_closed_after_one_page__wrong_path(self):
+        self._test_every_invalid_continuation_fails_closed_after_one_page(5)
+
+    def test_every_invalid_continuation_fails_closed_after_one_page__bad_query_syntax(self):
+        self._test_every_invalid_continuation_fails_closed_after_one_page(6)
+
+    def test_every_invalid_continuation_fails_closed_after_one_page__invalid_offset(self):
+        self._test_every_invalid_continuation_fails_closed_after_one_page(7)
+
+    def test_every_invalid_continuation_fails_closed_after_one_page__filter_mismatch(self):
+        self._test_every_invalid_continuation_fails_closed_after_one_page(8)
+
+    def test_every_invalid_continuation_fails_closed_after_one_page__repeat(self):
+        self._test_every_invalid_continuation_fails_closed_after_one_page(9)
+
+    def test_every_invalid_continuation_fails_closed_after_one_page__gap(self):
+        self._test_every_invalid_continuation_fails_closed_after_one_page(10)
+
+    def test_filter_mismatch_shape_distinguishes_structure_without_values__key(self):
+        self._test_filter_mismatch_shape_distinguishes_structure_without_values(0)
+
+    def test_filter_mismatch_shape_distinguishes_structure_without_values__multiplicity(self):
+        self._test_filter_mismatch_shape_distinguishes_structure_without_values(1)
+
+    def test_filter_mismatch_shape_distinguishes_structure_without_values__decoded_value(self):
+        self._test_filter_mismatch_shape_distinguishes_structure_without_values(2)
 
 
 if __name__ == "__main__":
