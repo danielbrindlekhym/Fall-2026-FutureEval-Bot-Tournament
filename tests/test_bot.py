@@ -275,8 +275,9 @@ def test_free_model_request_cannot_enable_paid_plugins(state):
     model.catalog = {"test/model:free": {"id": "test/model:free", "pricing": {"prompt": "0", "completion": "0"}}}
     class Reply:
         ok = True
-        def json(self):
-            return response(probability_yes=.5)
+        status_code = 200
+        def json(self, **hooks):
+            return json.loads(json.dumps(response(probability_yes=.5)), **hooks)
     class Session:
         def post(self, url, **kwargs):
             body = kwargs["json"]
@@ -296,8 +297,9 @@ def test_nonzero_receipt_halts_future_calls(state):
     model.catalog = {"test/model:free": {"id": "test/model:free", "pricing": {"prompt": "0", "completion": "0"}}}
     class Reply:
         ok = True
-        def json(self):
-            return {"usage": {"cost": .01}}
+        status_code = 200
+        def json(self, **hooks):
+            return json.loads(json.dumps({"usage": {"cost": .01}}), **hooks)
     class Session:
         def post(self, *args, **kwargs):
             return Reply()

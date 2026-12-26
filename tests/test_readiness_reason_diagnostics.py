@@ -77,8 +77,8 @@ class FakeResponse:
         yield from self._chunks
     def close(self):
         self.closed = True
-    def json(self):
-        return {"usage": {"cost": 0}}
+    def json(self, **hooks):
+        return json.loads('{"usage":{"cost":0}}', **hooks)
 
 
 def admitted_response(model=MODEL_A, now=None):
@@ -225,7 +225,7 @@ class APIAndAggregateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._baseline_temp = tempfile.TemporaryDirectory(
-            prefix="readiness-authenticated-base-", dir=ROOT / "tests")
+            prefix="readiness-authenticated-base-")
         baseline_dir = Path(cls._baseline_temp.name)
         for name in ("readiness", "api", "forecast"):
             (baseline_dir / f"{name}.py").write_bytes(authenticated_base_bytes(f"futureeval_bot/{name}.py"))

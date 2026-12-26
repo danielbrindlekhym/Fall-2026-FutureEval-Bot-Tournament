@@ -5,6 +5,7 @@ import json
 import sys
 import time
 import unittest
+from contextlib import closing
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,7 +13,7 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 import futureeval_bot.api as api
-from futureeval_bot.core import Config, Contract, canonical
+from futureeval_bot.core import Config, Contract, State, canonical
 from futureeval_bot.forecast import NoValidatedForecast, prepare
 
 
@@ -27,8 +28,8 @@ class FakeResponse:
         self.ok = 200 <= status < 300
         self._data = data or {}
 
-    def json(self):
-        return self._data
+    def json(self, **hooks):
+        return json.loads(json.dumps(self._data), **hooks)
 
 
 class FakeSession:
@@ -39,7 +40,8 @@ class FakeSession:
         self.auth = None
         self.trust_env = True
 
-    def post(self, url, *, json, timeout):
+    def post(self, url, *, json, timeout, allow_redirects):
+        assert allow_redirects is False
         self.posts.append((url, json, timeout))
         return self.responses.pop(0)
 
@@ -115,42 +117,51 @@ class RateLimitApiTests(unittest.TestCase):
             self.assert_request_stage_matches_posts(state, session)
         return model, state, session
 
-    def test_first_model_429_keeps_other_configured_free_model_eligible(self):
-        success = FakeResponse(200, {"usage": {"cost": 0}})
-
-        def exercise(model, state, session):
-            with self.assertRaises(api.ServiceError):
+    def assert_429_holds_cost_guard(self, *, all_limited):
+        session = FakeSession([FakeResponse(429), FakeResponse(200, {"usage": {"cost": 0}})])
+        with closing(State(":memory:")) as state, \
+                patch.object(api.requests, "Session", return_value=session), \
+                patch.object(api, "check_readiness", no_network_readiness), \
+                patch.object(state, "release_cost_receipt_guard", wraps=state.release_cost_receipt_guard) as release:
+            model = configured_model(state, session)
+            if all_limited:
+                # A sole catalogued free model can open the circuit on its first 429.
+                del model.catalog[GOOGLE]
+            with self.assertRaisesRegex(api.ServiceError, "HTTP 429"):
                 model.complete(101, "synthetic prompt", 0, timeout=60)
             self.assertEqual(model._rate_limited_models, {NVIDIA})
-            self.assertFalse(model.rate_limit_circuit_open())
-            model.complete(101, "synthetic prompt", 1, timeout=60)
-            self.assertEqual([post[1]["model"] for post in session.posts], [NVIDIA, GOOGLE])
-            self.assertEqual([call["model"] for call in state.calls], [NVIDIA, GOOGLE])
-            self.assertEqual(session.posts[-1][1]["provider"], {
+            self.assertEqual(model.rate_limit_circuit_open(), all_limited)
+            self.assertEqual(model.rate_limit_circuit_opened, all_limited)
+            if not all_limited:
+                self.assertIn(GOOGLE, model.catalog)
+                self.assertNotIn(GOOGLE, model._rate_limited_models)
+            row = state.db.execute("SELECT id, question_id, model, status, cost FROM calls").fetchone()
+            call_id = row["id"]
+            self.assertEqual(tuple(row)[1:], (101, NVIDIA, "started", None))
+            marker = state.meta("cost_guard_halt")
+            self.assertEqual(set(marker), {"call_id", "reason", "at"})
+            self.assertEqual((marker["call_id"], marker["reason"]), (call_id, "pending_zero_cost_receipt"))
+            self.assertTrue(state.cost_receipt_halted)
+            for question_id, index in ((101, 1), (102, 0)):
+                with self.assertRaisesRegex(api.ServiceError, "Cost guard is halted"):
+                    model.complete(question_id, "synthetic prompt", index, timeout=60)
+            with self.assertRaisesRegex(RuntimeError, "Cost receipt guard is halted"):
+                state.reserve_call(102, GOOGLE, model.config, cost_receipt_guard=True)
+            self.assertEqual(state.call_count(101), 1)
+            self.assertEqual(state.call_count(102), 0)
+            self.assertEqual(state.meta("cost_guard_halt"), marker)
+            self.assertEqual([post[1]["model"] for post in session.posts], [NVIDIA])
+            self.assertEqual(session.posts[0][1]["provider"], {
                 "allow_fallbacks": True,
                 "max_price": {"prompt": 0, "completion": 0, "request": 0, "image": 0},
             })
-            self.assertEqual(state.finished[-1][1:], (0.0, True))
+            release.assert_not_called()
 
-        self.run_with([FakeResponse(429), success], exercise)
+    def test_first_model_429_keeps_other_configured_free_model_eligible(self):
+        self.assert_429_holds_cost_guard(all_limited=False)
 
     def test_all_models_429_blocks_same_and_later_question_without_more_calls(self):
-        def exercise(model, state, session):
-            for question_id, index in ((101, 0), (101, 1)):
-                with self.assertRaises(api.ServiceError):
-                    model.complete(question_id, "synthetic prompt", index, timeout=60)
-            self.assertTrue(model.rate_limit_circuit_open())
-            reservations_before = len(state.calls)
-            posts_before = len(session.posts)
-            for question_id, index in ((101, 2), (102, 0)):
-                with self.assertRaises(api.ServiceError):
-                    model.complete(question_id, "synthetic prompt", index, timeout=60)
-            self.assertEqual(len(state.calls), reservations_before)
-            self.assertEqual(len(session.posts), posts_before)
-            self.assertEqual(reservations_before, 2)  # Failed reservations remain consumed.
-            self.assertEqual(state.released_guards, [1, 2])
-
-        self.run_with([FakeResponse(429), FakeResponse(429)], exercise)
+        self.assert_429_holds_cost_guard(all_limited=True)
 
     def test_unknown_or_empty_catalog_is_ordinary_model_unavailability(self):
         state = FakeCallState()
@@ -167,28 +178,56 @@ class RateLimitApiTests(unittest.TestCase):
         self.assertEqual(session.posts, [])
 
     def test_new_client_resets_run_scoped_circuit(self):
-        state = FakeCallState()
         first = FakeSession([FakeResponse(429)])
         next_run = FakeSession([FakeResponse(200, {"usage": {"cost": 0}})])
-        with patch.object(api.requests, "Session", side_effect=[first, first, next_run, next_run]), patch.object(api, "check_readiness", no_network_readiness):
+        with closing(State(":memory:")) as state, \
+                patch.object(api.requests, "Session", side_effect=[first, first, next_run]), \
+                patch.object(api, "check_readiness", no_network_readiness):
             first_model = configured_model(state, first)
-            with self.assertRaises(api.ServiceError):
+            with self.assertRaisesRegex(api.ServiceError, "HTTP 429"):
                 first_model.complete(101, "synthetic prompt", 0, timeout=60)
+            marker = state.meta("cost_guard_halt")
             next_model = configured_model(state, next_run)
             self.assertFalse(next_model._rate_limited_models)
             self.assertFalse(next_model.rate_limit_circuit_open())
-            next_model.complete(102, "synthetic prompt", 0, timeout=60)
-        self.assertEqual(next_run.posts[0][1]["model"], NVIDIA)
+            with self.assertRaisesRegex(api.ServiceError, "Cost guard is halted"):
+                next_model.complete(102, "synthetic prompt", 0, timeout=60)
+            self.assertEqual(len(first.posts), 1)
+            self.assertEqual(next_run.posts, [])
+            self.assertEqual(state.call_count(102), 0)
+            row = state.db.execute("SELECT id, status, cost FROM calls").fetchone()
+            self.assertEqual(tuple(row), (marker["call_id"], "started", None))
+            self.assertEqual(state.meta("cost_guard_halt"), marker)
 
     def test_non_429_error_does_not_block_the_existing_model_order(self):
-        def exercise(model, state, session):
-            with self.assertRaises(api.ServiceError):
+        failure = FakeSession([FakeResponse(500)])
+        with closing(State(":memory:")) as state, \
+                patch.object(api.requests, "Session", return_value=failure), \
+                patch.object(api, "check_readiness", no_network_readiness):
+            model = configured_model(state, failure)
+            with self.assertRaisesRegex(api.ServiceError, "HTTP 500"):
                 model.complete(101, "synthetic prompt", 0, timeout=60)
             self.assertFalse(model._rate_limited_models)
-            model.complete(101, "synthetic prompt", 2, timeout=60)
-            self.assertEqual([post[1]["model"] for post in session.posts], [NVIDIA, NVIDIA])
+            with self.assertRaisesRegex(api.ServiceError, "Cost guard is halted"):
+                model.complete(101, "synthetic prompt", 2, timeout=60)
+            self.assertEqual(len(failure.posts), 1)
+            self.assertEqual(state.call_count(101), 1)
+            self.assertEqual(tuple(state.db.execute("SELECT status, cost FROM calls").fetchone()),
+                             ("started", None))
 
-        self.run_with([FakeResponse(500), FakeResponse(200, {"usage": {"cost": 0}})], exercise)
+        def exercise(model, state, session):
+            for index in range(3):
+                model.complete(101, "synthetic prompt", index, timeout=60)
+            self.assertEqual([post[1]["model"] for post in session.posts], [NVIDIA, GOOGLE, NVIDIA])
+            self.assertEqual([call["model"] for call in state.calls], [NVIDIA, GOOGLE, NVIDIA])
+            self.assertEqual(state.finished, [(1, 0.0, True), (2, 0.0, True), (3, 0.0, True)])
+            for _, body, _ in session.posts:
+                self.assertEqual(body["provider"], {
+                    "allow_fallbacks": True,
+                    "max_price": {"prompt": 0, "completion": 0, "request": 0, "image": 0},
+                })
+
+        self.run_with([FakeResponse(200, {"usage": {"cost": 0}}) for _ in range(3)], exercise)
 
     def test_call_cap_and_frozen_payload_guard_remain_intact(self):
         state = FakeCallState(initial_by_question={101: 3})

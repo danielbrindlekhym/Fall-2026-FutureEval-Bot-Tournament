@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
+
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -90,14 +91,13 @@ class DeliveryProofTests(unittest.TestCase):
         self.assertEqual(self.classify(forecast(unix(before)), comment(CLOSE.isoformat())),
                          (True, "late"))
 
-    def test_invalid_forecast_unix_timestamp_is_unknown(self):
+    def _test_invalid_forecast_unix_timestamp_is_unknown(self, variant):
         before = unix(CLOSE - timedelta(seconds=1))
         invalid = [None, True, False, "1793361599", float("nan"), float("inf"),
                    float("-inf"), 10**100]
-        for value in invalid:
-            with self.subTest(value=repr(value)):
-                self.assertEqual(self.classify(forecast(value), comment(CLOSE.isoformat())),
-                                 (True, "unknown"))
+        value = invalid[variant]
+        self.assertEqual(self.classify(forecast(value), comment(CLOSE.isoformat())),
+                         (True, "unknown"))
 
     def test_missing_or_wrong_forecast_author_is_unknown_and_not_paired(self):
         before = CLOSE - timedelta(seconds=1)
@@ -108,7 +108,7 @@ class DeliveryProofTests(unittest.TestCase):
         self.assertEqual(self.classify(forecast(unix(before), author_id=True), comment(before.isoformat())),
                          (False, "unknown"))
 
-    def test_comment_identity_privacy_post_marker_and_timestamp_are_required(self):
+    def _test_comment_identity_privacy_post_marker_and_timestamp_are_required(self, variant):
         before = CLOSE - timedelta(seconds=1)
         base = forecast(unix(before))
         good_time = before.isoformat()
@@ -118,17 +118,17 @@ class DeliveryProofTests(unittest.TestCase):
             comment(good_time, is_private=False),
             comment(good_time, text="different marker"),
         ]
-        for item in malformed_association:
-            with self.subTest(comment=item):
-                self.assertEqual(self.classify(base, item), (False, "unknown"))
+        if variant < 4:
+            item = malformed_association[variant]
+            self.assertEqual(self.classify(base, item), (False, "unknown"))
         malformed_time = [
             comment("2026-10-30T11:59:00"),
             comment("not-a-timestamp"),
             comment(...),
         ]
-        for item in malformed_time:
-            with self.subTest(comment=item):
-                self.assertEqual(self.classify(base, item), (True, "unknown"))
+        if variant >= 4:
+            item = malformed_time[variant - 4]
+            self.assertEqual(self.classify(base, item), (True, "unknown"))
 
     def test_ambiguous_or_conflicting_close_boundary_is_unknown(self):
         before = CLOSE - timedelta(seconds=1)
@@ -165,7 +165,7 @@ class DeliveryProofTests(unittest.TestCase):
                                        contract_value=parsed), (True, "unknown"))
 
     def test_frozen_contract_json_stays_compatible_with_pinned_rollback_constructor(self):
-        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+        with tempfile.TemporaryDirectory() as directory:
             state = State(Path(directory) / "bot.db")
             c = contract(close_boundary_conflict=False)
             state.discover(c, Config())
@@ -191,7 +191,7 @@ class DeliveryProofTests(unittest.TestCase):
                                 "contract provenance must participate in checkpoint CAS")
             state.close()
 
-    def test_new_on_time_provenance_survives_reopen_and_reconciliation(self):
+    def _test_new_on_time_provenance_survives_reopen_and_reconciliation(self, variant):
         class FakeRemote:
             user_id = BOT_ID
             def __init__(self, forecast_time, comment_time):
@@ -211,41 +211,40 @@ class DeliveryProofTests(unittest.TestCase):
             def submit_comment(self, *args): self.submissions += 1
             def submit_forecast(self, *args): self.submissions += 1
 
-        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+        with tempfile.TemporaryDirectory() as directory:
             cases = (
                 (CLOSE - timedelta(seconds=2), CLOSE - timedelta(seconds=1), "on_time"),
                 (CLOSE, CLOSE - timedelta(seconds=1), "late"),
                 (CLOSE - timedelta(seconds=2), CLOSE, "late"),
                 (CLOSE - timedelta(seconds=2), CLOSE + timedelta(seconds=1), "late"),
             )
-            for index, (forecast_time, comment_time, expected_status) in enumerate(cases):
-                with self.subTest(expected_status=expected_status, forecast_time=forecast_time,
-                                  comment_time=comment_time):
-                    path = Path(directory) / f"bot-{index}.db"
-                    state = State(path)
-                    values = contract(close_boundary_conflict=False).as_dict()
-                    values["question_id"] = 501 + index
-                    c = Contract(**values)
-                    state.discover(c, Config())
-                    state.update(c.question_id, phase="forecasted", payload=canonical(PAYLOAD),
-                                 explanation=MARKER + "\nsynthetic reasoning")
-                    frozen = {key: state.job(c.question_id)[key]
-                              for key in ("contract", "config", "payload", "explanation", "samples")}
-                    state.close()
+            index = variant
+            forecast_time, comment_time, expected_status = cases[index]
+            path = Path(directory) / f"bot-{index}.db"
+            state = State(path)
+            values = contract(close_boundary_conflict=False).as_dict()
+            values["question_id"] = 501 + index
+            c = Contract(**values)
+            state.discover(c, Config())
+            state.update(c.question_id, phase="forecasted", payload=canonical(PAYLOAD),
+                         explanation=MARKER + "\nsynthetic reasoning")
+            frozen = {key: state.job(c.question_id)[key]
+                      for key in ("contract", "config", "payload", "explanation", "samples")}
+            state.close()
 
-                    reopened = State(path)
-                    remote = FakeRemote(forecast_time, comment_time)
-                    reconcile_and_submit(reopened, remote, c.question_id,
-                                         workflow_run_id=RUN_ID, workflow_run_attempt=ATTEMPT)
-                    row = reopened.db.execute(
-                        "SELECT paired,status FROM delivery_proof WHERE question_id=?", (c.question_id,)
-                    ).fetchone()
-                    self.assertEqual(tuple(row), (1, expected_status))
-                    self.assertEqual((remote.forecast_reads, remote.comment_reads, remote.post_reads,
-                                      remote.submissions), (1, 1, 0, 0))
-                    self.assertEqual({key: reopened.job(c.question_id)[key] for key in frozen}, frozen)
-                    self.assertEqual(reopened.db.execute("SELECT COUNT(*) FROM calls").fetchone()[0], 0)
-                    reopened.close()
+            reopened = State(path)
+            remote = FakeRemote(forecast_time, comment_time)
+            reconcile_and_submit(reopened, remote, c.question_id,
+                                 workflow_run_id=RUN_ID, workflow_run_attempt=ATTEMPT)
+            row = reopened.db.execute(
+                "SELECT paired,status FROM delivery_proof WHERE question_id=?", (c.question_id,)
+            ).fetchone()
+            self.assertEqual(tuple(row), (1, expected_status))
+            self.assertEqual((remote.forecast_reads, remote.comment_reads, remote.post_reads,
+                              remote.submissions), (1, 1, 0, 0))
+            self.assertEqual({key: reopened.job(c.question_id)[key] for key in frozen}, frozen)
+            self.assertEqual(reopened.db.execute("SELECT COUNT(*) FROM calls").fetchone()[0], 0)
+            reopened.close()
 
     def test_ambiguous_and_legacy_missing_provenance_stay_unknown_without_submission(self):
         class FakeRemote:
@@ -264,7 +263,7 @@ class DeliveryProofTests(unittest.TestCase):
             def submit_comment(self, *args): self.submissions += 1
             def submit_forecast(self, *args): self.submissions += 1
 
-        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+        with tempfile.TemporaryDirectory() as directory:
             # New but ambiguous provenance is represented by SQL NULL.
             ambiguous_path = Path(directory) / "ambiguous.db"
             state = State(ambiguous_path)
@@ -320,7 +319,7 @@ class DeliveryProofTests(unittest.TestCase):
             legacy.close()
 
     def test_malformed_and_wrong_job_provenance_stay_unknown(self):
-        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+        with tempfile.TemporaryDirectory() as directory:
             state = State(Path(directory) / "bot.db")
             first = contract(close_boundary_conflict=False)
             state.discover(first, Config())
@@ -404,7 +403,7 @@ class DeliveryProofTests(unittest.TestCase):
             def submit_comment(self, *args): self.submissions += 1
             def submit_forecast(self, *args): self.submissions += 1
 
-        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+        with tempfile.TemporaryDirectory() as directory:
             state = NoTelemetryState(Path(directory) / "bot.db")
             c = contract(close_boundary_conflict=False)
             state.discover(c, Config())
@@ -435,7 +434,7 @@ class DeliveryProofTests(unittest.TestCase):
             def submit_comment(self, *args): self.submissions += 1
             def submit_forecast(self, *args): self.submissions += 1
 
-        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+        with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "bot.db"
             state = State(path)
             c = contract(close_boundary_conflict=False)
@@ -488,7 +487,7 @@ class DeliveryProofTests(unittest.TestCase):
             def submit_comment(self, *args): self.submissions += 1
             def submit_forecast(self, *args): self.submissions += 1
 
-        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+        with tempfile.TemporaryDirectory() as directory:
             state = State(Path(directory) / "bot.db")
             c = contract()
             state.discover(c, Config())
@@ -505,7 +504,7 @@ class DeliveryProofTests(unittest.TestCase):
             state.close()
 
     def test_summary_is_run_bound_aggregate_only_and_read_only(self):
-        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+        with tempfile.TemporaryDirectory() as directory:
             db_path = Path(directory) / "bot.db"
             config_path = Path(directory) / "config.json"
             config_path.write_text(json.dumps({"state_dir": directory}), encoding="utf-8")
@@ -543,6 +542,63 @@ class DeliveryProofTests(unittest.TestCase):
                               '"start_time"', '"post_id"', '"author_id"'):
                 self.assertNotIn(forbidden, public)
             self.assertNotIn("other-run", public)
+
+    def test_invalid_forecast_unix_timestamp_is_unknown__none(self):
+        self._test_invalid_forecast_unix_timestamp_is_unknown(0)
+
+    def test_invalid_forecast_unix_timestamp_is_unknown__true(self):
+        self._test_invalid_forecast_unix_timestamp_is_unknown(1)
+
+    def test_invalid_forecast_unix_timestamp_is_unknown__false(self):
+        self._test_invalid_forecast_unix_timestamp_is_unknown(2)
+
+    def test_invalid_forecast_unix_timestamp_is_unknown__string(self):
+        self._test_invalid_forecast_unix_timestamp_is_unknown(3)
+
+    def test_invalid_forecast_unix_timestamp_is_unknown__nan(self):
+        self._test_invalid_forecast_unix_timestamp_is_unknown(4)
+
+    def test_invalid_forecast_unix_timestamp_is_unknown__positive_inf(self):
+        self._test_invalid_forecast_unix_timestamp_is_unknown(5)
+
+    def test_invalid_forecast_unix_timestamp_is_unknown__negative_inf(self):
+        self._test_invalid_forecast_unix_timestamp_is_unknown(6)
+
+    def test_invalid_forecast_unix_timestamp_is_unknown__overflow(self):
+        self._test_invalid_forecast_unix_timestamp_is_unknown(7)
+
+    def test_comment_identity_privacy_post_marker_and_timestamp_are_required__wrong_author(self):
+        self._test_comment_identity_privacy_post_marker_and_timestamp_are_required(0)
+
+    def test_comment_identity_privacy_post_marker_and_timestamp_are_required__wrong_post(self):
+        self._test_comment_identity_privacy_post_marker_and_timestamp_are_required(1)
+
+    def test_comment_identity_privacy_post_marker_and_timestamp_are_required__public(self):
+        self._test_comment_identity_privacy_post_marker_and_timestamp_are_required(2)
+
+    def test_comment_identity_privacy_post_marker_and_timestamp_are_required__wrong_marker(self):
+        self._test_comment_identity_privacy_post_marker_and_timestamp_are_required(3)
+
+    def test_comment_identity_privacy_post_marker_and_timestamp_are_required__naive_time(self):
+        self._test_comment_identity_privacy_post_marker_and_timestamp_are_required(4)
+
+    def test_comment_identity_privacy_post_marker_and_timestamp_are_required__bad_time(self):
+        self._test_comment_identity_privacy_post_marker_and_timestamp_are_required(5)
+
+    def test_comment_identity_privacy_post_marker_and_timestamp_are_required__missing_time(self):
+        self._test_comment_identity_privacy_post_marker_and_timestamp_are_required(6)
+
+    def test_new_on_time_provenance_survives_reopen_and_reconciliation__on_time(self):
+        self._test_new_on_time_provenance_survives_reopen_and_reconciliation(0)
+
+    def test_new_on_time_provenance_survives_reopen_and_reconciliation__forecast_at_close(self):
+        self._test_new_on_time_provenance_survives_reopen_and_reconciliation(1)
+
+    def test_new_on_time_provenance_survives_reopen_and_reconciliation__comment_at_close(self):
+        self._test_new_on_time_provenance_survives_reopen_and_reconciliation(2)
+
+    def test_new_on_time_provenance_survives_reopen_and_reconciliation__comment_after_close(self):
+        self._test_new_on_time_provenance_survives_reopen_and_reconciliation(3)
 
 
 if __name__ == "__main__":

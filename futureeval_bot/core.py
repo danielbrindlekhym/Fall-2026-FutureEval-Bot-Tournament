@@ -204,6 +204,11 @@ class State:
                 status TEXT NOT NULL CHECK(status IN ('on_time','late','unknown')));
         """)
         self.db.commit()
+        # Hosted restore precedes State construction. A pre-send release in
+        # this process cannot settle an unresolved reservation from an earlier one.
+        self._restored_unresolved_call = self.db.execute(
+            "SELECT 1 FROM calls WHERE status='started' AND cost IS NULL LIMIT 1"
+        ).fetchone() is not None
         self.active_operation_id = None
         self.operation_stage = "unknown"
 
@@ -430,6 +435,8 @@ class State:
     def reserve_call(self, question_id: int, model: str, config: Config, *, cost_receipt_guard=False) -> int:
         if cost_receipt_guard and (self.cost_receipt_halted or self.meta("cost_guard_halt")):
             raise RuntimeError("Cost receipt guard is halted pending an audit")
+        if cost_receipt_guard and self._restored_unresolved_call:
+            raise RuntimeError("Restored model reservation has no verified settlement")
         self.set_operation_stage("model_reservation")
         day = utcnow().date().isoformat()
         with self.db:
