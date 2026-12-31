@@ -1,0 +1,295 @@
+name: FutureEval one-shot read-only audit
+'on':
+  push:
+    branches: ['codex/futureeval-readonly-audit-20261231']
+    paths: ['.github/workflows/futureeval-readonly-audit-20261231.yml']
+permissions: {}
+concurrency:
+  group: futureeval-readonly-audit-20261231
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.repository == 'danielbrindlekhym/Fall-2026-FutureEval-Bot-Tournament' && github.event_name == 'push' && github.ref == 'refs/heads/codex/futureeval-readonly-audit-20261231' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify read-only account metadata
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          d="$(mktemp -d)"
+          trap 'rm -rf -- "$d"' EXIT
+          cat > "$d/public.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEKTCCApGgAwIBAgIUPNRPYCkRnXSzgEzGZsfzQrou6DkwDQYJKoZIhvcNAQEL
+          BQAwJDEiMCAGA1UEAwwZRnV0dXJlRXZhbCBvbmUtc2hvdCBhdWRpdDAeFw0yNjEy
+          MzExNjA5NDFaFw0yNzAxMDMxNjA5NDFaMCQxIjAgBgNVBAMMGUZ1dHVyZUV2YWwg
+          b25lLXNob3QgYXVkaXQwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQDM
+          Di7Rv6M2FINK68UsFUvnivPtjdVFv7aj/L7C1rETHdE6yUhfkPQZ3bvZGdFsInO2
+          C21Z8M8uDeU1z1zSKNSKclvvkRQHxHveJx3pct4EF61OdhU1UBr2rCAzexaV4SLp
+          pXJOd99P0r4YeSKX3yI/ddbGUdRrUC3xCcCtuEhxcFE9im9Wm8wtPdwz1fI0cZZ0
+          7befM/VHNcioa0Z5cQ8LGJAaZbYckH9QfRSsbS+8sCthJO8Ohf1NBDYStzq3aALI
+          1MZVBO2+BJqrNiojomSZeZ17yrnAR5/yGXucmwrip/yoHEwUpVC55lf/VFupvu6l
+          WebB7mVFTN8n/hfzigrYSOGLyK/itpPAQwJeU2rBETvAbplovOTMejUlc/GbzYQn
+          3fkYbIz6P8G3UuMCOPDgRdXLdZLLoz/BC/+GrOWhd7diisKAHFI7va3bB5IKbUbq
+          oxvlvlK2hiJV8CsMDmrK6j0II9Vp22VuM+OOwEtv8orFkzvTl29jWjIl6pRTFz0C
+          AwEAAaNTMFEwHQYDVR0OBBYEFAjT9SOjsp3eTEHUri7Z79GKD4hQMB8GA1UdIwQY
+          MBaAFAjT9SOjsp3eTEHUri7Z79GKD4hQMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZI
+          hvcNAQELBQADggGBABBPuJGs/9RFK9FXldFtRxq0Krb9x/f1MOofSaulhNrINSSv
+          b6uG0w9Q8EKQDOB1aDMDeRMVOwoPDZwF8tOPreMco65tRE4hgkWBvpAj1wsWpoJc
+          IG9KtyR26GsiBjBISCY2FVJqyft9lIptZx1Hwl8hVZTEG3woQEd6Tb062VcXD9FF
+          3sN0PhZ3LNJ90/zc+Q3UpJzz9n0tiQpu/LydgSeGiM5Xif0zJW9qj3RnwvJFAuNC
+          n1qx6ZBX0MKXYWZ3LzeatM5C9pzIi3N3hlGyA94ozx8VrgV4m1HdSd+/Xfnjmw9d
+          dUEb2qqIgq0KiabQJqA6tnQhCRYZtLsjsIGCDoV0RY2Gzt+OWFsD24C7lEFUf27S
+          w0Dt+ZNSDJMPH0QeNpBB/dPIeFIumG1njAZR5yVtXl3qNrp2/IrDErYueKfeOns3
+          1q3GDfDC+YEypOspjinfgh1JA94Qb8mwskVAg8V4pRHaC4+rzYwTx6sx7D1v5oY4
+          b4FRzJM2lt/Zz7muzQ==
+          -----END CERTIFICATE-----
+          CERT
+          # The Python source below is the reviewed standalone audit, not repository code.
+          if ! timeout 120s python3 -I -B - --execute --credits >"$d/result.json" 2>"$d/error.log" <<'AUDIT_PY'
+          """Read-only FutureEval evidence audit. No SDK, retries or redirect following."""
+          import argparse
+          from collections import Counter
+          import json
+          import math
+          import os
+          from urllib.parse import urlencode, parse_qsl, urlsplit
+          from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
+          from urllib.error import HTTPError
+
+          META = "https://www.metaculus.com/api"
+          ROUTER = "https://openrouter.ai/api/v1"
+          POSTS = META + "/posts/"
+          STATUSES = ("open", "upcoming", "closed", "resolved")
+          PAGE_CAP = 15
+          FILTERS = dict.fromkeys(("include_coherence", "include_cp_history", "include_cp_scores",
+                                  "include_movements", "include_descriptions", "with_cp"), "false")
+          FILTERS.update(tournaments="33121", limit="100", order_by="scheduled_close_time")
+
+
+          class Stop(Exception):
+              pass
+
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+
+          def read(url, token, scheme):
+              opener = build_opener(ProxyHandler({}), NoRedirect())
+              request = Request(url, headers={"Authorization": scheme + " " + token}, method="GET")
+              try:
+                  with opener.open(request, timeout=8) as response:
+                      if response.status != 200:
+                          raise Stop("unexpected_status")
+                      raw = response.read(8 * 1024 * 1024 + 1)
+                      if len(raw) > 8 * 1024 * 1024:
+                          raise Stop("body_limit")
+                      return json.loads(raw, object_pairs_hook=unique)
+              except HTTPError as error:
+                  error.close()
+                  raise Stop({403: "forbidden", 429: "rate_limited"}.get(error.code, "http_rejected")) from None
+              except (OSError, ValueError, RecursionError):
+                  raise Stop("transport_or_json") from None
+
+
+          def unique(pairs):
+              result = dict(pairs)
+              if len(result) != len(pairs):
+                  raise Stop("duplicate_json_keys")
+              return result
+
+
+          def object_(value):
+              if type(value) is not dict:
+                  raise Stop("schema")
+              return value
+
+
+          def identity(value):
+              if type(value) is not int or value <= 0:
+                  raise Stop("schema")
+              return value
+
+
+          def inventory(get, only_open):
+              params = dict(FILTERS)
+              if only_open:
+                  params["statuses"] = "open"
+              posts, questions, status, pages, rows, duplicates, question_duplicates, groups, unsupported = (
+                  set(), set(), Counter(), 0, 0, 0, 0, 0, 0)
+              reported_count = None
+              outcome = "page_cap"
+              try:
+                  for offset in range(0, PAGE_CAP * 100, 100):
+                      page = object_(get(POSTS + "?" + urlencode({**params, "offset": str(offset)})))
+                      results = page.get("results")
+                      if type(results) is not list or len(results) > 100:
+                          raise Stop("schema")
+                      rows += len(results)
+                      pages += 1
+                      if "count" in page:
+                          count = page["count"]
+                          if type(count) is not int or count < 0:
+                              raise Stop("schema")
+                          if pages > 1 and count != reported_count:
+                              raise Stop("count_changed")
+                          reported_count = count
+                      elif reported_count is not None:
+                          raise Stop("count_disappeared")
+                      for post in results:
+                          post = object_(post)
+                          pid = identity(post.get("id"))
+                          duplicates += pid in posts
+                          posts.add(pid)
+                          if post.get("group_of_questions") is not None and post.get("question") is None and post.get("conditional") is None:
+                              groups += 1
+                              children = object_(post["group_of_questions"]).get("questions")
+                              if type(children) is not list or not children:
+                                  raise Stop("schema")
+                          elif post.get("question") is not None and post.get("conditional") is None and post.get("group_of_questions") is None:
+                              children = [post["question"]]
+                          else:
+                              unsupported += 1
+                              continue
+                          for question in children:
+                              question = object_(question)
+                              qid, st = identity(question.get("id")), question.get("status")
+                              if st not in STATUSES:
+                                  raise Stop("schema")
+                              question_duplicates += qid in questions
+                              questions.add(qid)
+                              status[st] += 1
+                      if "next" not in page:
+                          raise Stop("next_missing")
+                      nxt = page["next"]
+                      if nxt is None:
+                          outcome = "terminal_observed"
+                          break
+                      if type(nxt) is not str or len(results) != 100:
+                          raise Stop("continuation_unverified")
+                      uri = urlsplit(nxt)
+                      if ((uri.scheme, uri.netloc, uri.path) not in
+                              (("https", "www.metaculus.com", "/api/posts/"), ("", "", "/api/posts/"), ("", "", ""))
+                              or uri.fragment or Counter(parse_qsl(uri.query, keep_blank_values=True)) !=
+                              Counter({**params, "offset": str(offset + 100)}.items())):
+                          raise Stop("continuation_unverified")
+              except Stop as error:
+                  outcome = str(error)
+              except ValueError:
+                  outcome = "continuation_unverified"
+              return dict(disposition=outcome, official_roster_verified=False, pages_received=pages,
+                          raw_post_rows=rows, reported_post_count=reported_count, distinct_posts=len(posts),
+                          duplicate_post_rows=duplicates, group_rows=groups, unsupported_rows=unsupported,
+                          distinct_questions=len(questions), repeated_question_rows=question_duplicates,
+                          question_status_rows={s: status[s] for s in STATUSES})
+
+
+          def finances(raw, fields, nullable=()):
+              data = object_(object_(raw).get("data"))
+              output = {}
+              for name in fields:
+                  if name not in data:
+                      continue
+                  value = data[name]
+                  if value is None and name in nullable:
+                      output[name] = None
+                  elif type(value) in (int, float) and 0 <= value <= 10**15 and math.isfinite(value):
+                      output[name] = value
+                  else:
+                      raise Stop("schema")
+              if not output:
+                  raise Stop("schema")
+              return output
+
+
+
+          def key_metadata(raw):
+              data = object_(object_(raw).get("data"))
+              result = finances(raw, ("usage", "usage_daily", "usage_weekly", "usage_monthly",
+                                      "byok_usage", "byok_usage_daily", "byok_usage_weekly",
+                                      "byok_usage_monthly", "limit", "limit_remaining"),
+                                ("limit", "limit_remaining"))
+              if "free_model_daily_requests" in data:
+                  quota = object_(data["free_model_daily_requests"])
+                  if any(type(quota.get(k)) is not int or not 0 <= quota[k] <= 10**9
+                         for k in ("limit", "remaining", "used")):
+                      raise Stop("schema")
+                  if quota["remaining"] > quota["limit"]:
+                      raise Stop("schema")
+                  result["free_model_daily_requests"] = {k: quota[k] for k in ("limit", "remaining", "used")}
+              for flag in ("is_free_tier", "include_byok_in_limit", "is_management_key"):
+                  if flag in data:
+                      if type(data[flag]) is not bool:
+                          raise Stop("schema")
+                      result[flag] = data[flag]
+              for field in ("organization_id", "workspace_id"):
+                  if field in data:
+                      if data[field] is not None and (type(data[field]) is not str or not data[field]):
+                          raise Stop("schema")
+                      result[field + "_present"] = data[field] is not None
+              return result
+
+          def audit(meta, router, credits, fetch=read):
+              def get_meta(url):
+                  return fetch(url, meta, "Token")
+
+              result = {}
+              try:
+                  user = object_(get_meta(META + "/users/me/"))
+                  if user.get("is_bot") is not True or identity(user.get("id")) != 310267:
+                      raise Stop("identity_mismatch")
+                  result["bot_identity_verified"] = True
+                  result["open_filter"] = inventory(get_meta, True)
+                  if result["open_filter"]["disposition"] not in {"forbidden", "rate_limited", "http_rejected", "transport_or_json"}:
+                      result["all_statuses"] = inventory(get_meta, False)
+              except Stop as error:
+                  result["metaculus_status"] = str(error)
+              try:
+                  result["key"] = key_metadata(fetch(ROUTER + "/key", router, "Bearer"))
+              except Stop as error:
+                  result["key_status"] = str(error)
+                  return result
+              if credits:
+                  try:
+                      fields = finances(fetch(ROUTER + "/credits", router, "Bearer"), ("total_credits", "total_usage"))
+                      if set(fields) != {"total_credits", "total_usage"}:
+                          raise Stop("schema")
+                      result["credits"] = fields
+                  except Stop as error:
+                      result["credits_status"] = str(error)
+              return result
+
+
+          if __name__ == "__main__":
+              parser = argparse.ArgumentParser()
+              parser.add_argument("--execute", action="store_true")
+              parser.add_argument("--credits", action="store_true")
+              args = parser.parse_args()
+              if not args.execute:
+                  parser.error("review-only unless explicitly executed")
+              meta, router = (os.environ.get(k) for k in ("METACULUS_TOKEN", "OPENROUTER_API_KEY"))
+              if not meta or not router:
+                  parser.error("approved process environment required")
+              print(json.dumps(audit(meta, router, args.credits), sort_keys=True, allow_nan=False))
+          AUDIT_PY
+          then
+            printf 'Audit failed before producing a receipt.\n' >&2
+            exit 1
+          fi
+          unset METACULUS_TOKEN OPENROUTER_API_KEY
+          openssl cms -encrypt -binary -aes-256-gcm -in "$d/result.json" -outform DER -out "$d/result.cms" "$d/public.pem"
+          {
+            echo 'Encrypted read-only audit receipt (no raw account data).'
+            echo
+            echo '```text'
+            base64 -w0 "$d/result.cms"
+            echo
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
