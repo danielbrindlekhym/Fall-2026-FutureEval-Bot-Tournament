@@ -1,0 +1,434 @@
+name: FutureEval one-shot checkpoint audit
+'on':
+  push:
+    branches: ['codex/futureeval-checkpoint-audit-20261231']
+    paths: ['.github/workflows/futureeval-checkpoint-audit-20261231.yml']
+permissions: {}
+concurrency:
+  group: futureeval-checkpoint-audit-20261231
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.repository == 'danielbrindlekhym/Fall-2026-FutureEval-Bot-Tournament' && github.event_name == 'push' && github.ref == 'refs/heads/codex/futureeval-checkpoint-audit-20261231' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Read immutable checkpoint and open inventory
+        env:
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          d="$(mktemp -d)"
+          trap 'rm -rf -- "$d"' EXIT
+          cat > "$d/public.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEKTCCApGgAwIBAgIUPNRPYCkRnXSzgEzGZsfzQrou6DkwDQYJKoZIhvcNAQEL
+          BQAwJDEiMCAGA1UEAwwZRnV0dXJlRXZhbCBvbmUtc2hvdCBhdWRpdDAeFw0yNjEy
+          MzExNjA5NDFaFw0yNzAxMDMxNjA5NDFaMCQxIjAgBgNVBAMMGUZ1dHVyZUV2YWwg
+          b25lLXNob3QgYXVkaXQwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQDM
+          Di7Rv6M2FINK68UsFUvnivPtjdVFv7aj/L7C1rETHdE6yUhfkPQZ3bvZGdFsInO2
+          C21Z8M8uDeU1z1zSKNSKclvvkRQHxHveJx3pct4EF61OdhU1UBr2rCAzexaV4SLp
+          pXJOd99P0r4YeSKX3yI/ddbGUdRrUC3xCcCtuEhxcFE9im9Wm8wtPdwz1fI0cZZ0
+          7befM/VHNcioa0Z5cQ8LGJAaZbYckH9QfRSsbS+8sCthJO8Ohf1NBDYStzq3aALI
+          1MZVBO2+BJqrNiojomSZeZ17yrnAR5/yGXucmwrip/yoHEwUpVC55lf/VFupvu6l
+          WebB7mVFTN8n/hfzigrYSOGLyK/itpPAQwJeU2rBETvAbplovOTMejUlc/GbzYQn
+          3fkYbIz6P8G3UuMCOPDgRdXLdZLLoz/BC/+GrOWhd7diisKAHFI7va3bB5IKbUbq
+          oxvlvlK2hiJV8CsMDmrK6j0II9Vp22VuM+OOwEtv8orFkzvTl29jWjIl6pRTFz0C
+          AwEAAaNTMFEwHQYDVR0OBBYEFAjT9SOjsp3eTEHUri7Z79GKD4hQMB8GA1UdIwQY
+          MBaAFAjT9SOjsp3eTEHUri7Z79GKD4hQMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZI
+          hvcNAQELBQADggGBABBPuJGs/9RFK9FXldFtRxq0Krb9x/f1MOofSaulhNrINSSv
+          b6uG0w9Q8EKQDOB1aDMDeRMVOwoPDZwF8tOPreMco65tRE4hgkWBvpAj1wsWpoJc
+          IG9KtyR26GsiBjBISCY2FVJqyft9lIptZx1Hwl8hVZTEG3woQEd6Tb062VcXD9FF
+          3sN0PhZ3LNJ90/zc+Q3UpJzz9n0tiQpu/LydgSeGiM5Xif0zJW9qj3RnwvJFAuNC
+          n1qx6ZBX0MKXYWZ3LzeatM5C9pzIi3N3hlGyA94ozx8VrgV4m1HdSd+/Xfnjmw9d
+          dUEb2qqIgq0KiabQJqA6tnQhCRYZtLsjsIGCDoV0RY2Gzt+OWFsD24C7lEFUf27S
+          w0Dt+ZNSDJMPH0QeNpBB/dPIeFIumG1njAZR5yVtXl3qNrp2/IrDErYueKfeOns3
+          1q3GDfDC+YEypOspjinfgh1JA94Qb8mwskVAg8V4pRHaC4+rzYwTx6sx7D1v5oY4
+          b4FRzJM2lt/Zz7muzQ==
+          -----END CERTIFICATE-----
+          CERT
+          # Never fetch repository code or install new packages. The script is embedded.
+          rc=0
+          timeout 120s /usr/bin/python3 -I -B - --execute >"$d/result.json" 2>"$d/error.log" <<'AUDIT_PY' || rc=$?
+          """One-shot review candidate. No repository or provider writes."""
+          import argparse
+          import base64
+          from collections import Counter
+          from datetime import datetime, timezone
+          import hashlib
+          import json
+          import os
+          import sqlite3
+          from urllib.parse import parse_qsl, urlencode, urlsplit
+          from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
+          import zlib
+
+          REPO = "danielbrindlekhym/Fall-2026-FutureEval-Bot-Tournament"
+          COMMIT = "142cdb704692d1b58f7b8d28075271743adfce5b"
+          TREE = "cfe2360f1a9001d1e7b60cef207b671a376b19ac"
+          BLOB = "7f00b2ad05b44197944cd99d8985ab779a6ed384"
+          SIZE = 1210680
+          GIT = f"https://api.github.com/repos/{REPO}/git"
+          RAW = f"https://raw.githubusercontent.com/{REPO}/{COMMIT}/progress.enc"
+          REF = GIT + "/ref/heads/bot-state"
+          MAX_DB = 64 * 1024 * 1024
+
+
+          class Stop(Exception):
+              pass
+
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+
+          def unique(pairs):
+              d = dict(pairs)
+              if len(d) != len(pairs):
+                  raise Stop("duplicate_json")
+              return d
+
+
+          def get(url, token=None):
+              headers = {"Accept": "application/json"} if url != RAW else {}
+              if token is not None:
+                  if urlsplit(url).netloc != "www.metaculus.com":
+                      raise Stop("credential_origin")
+                  headers["Authorization"] = "Token " + token
+              with build_opener(ProxyHandler({}), NoRedirect()).open(
+                      Request(url, headers=headers, method="GET"), timeout=8) as reply:
+                  if reply.status != 200:
+                      raise Stop("http_failure")
+                  limit = 8 * 1024 * 1024
+                  raw = reply.read(limit + 1)
+                  if len(raw) > limit:
+                      raise Stop("response_bound")
+              return raw if url == RAW else json.loads(raw, object_pairs_hook=unique)
+
+
+          def decrypt(blob, token):
+              from cryptography.fernet import Fernet
+              if len(token) < 20:
+                  raise Stop("credential_shape")
+              key = hashlib.sha256(b"futureeval-33121-checkpoint-v1\0" + token.encode()).digest()
+              compressed = Fernet(base64.urlsafe_b64encode(key)).decrypt(blob)
+              decoder = zlib.decompressobj()
+              data = decoder.decompress(compressed, MAX_DB + 1)
+              if len(data) > MAX_DB or not decoder.eof or decoder.unused_data:
+                  raise Stop("checkpoint_size_or_encoding")
+              return data
+
+
+          def state_aggregates(data, day):
+              db = sqlite3.connect(":memory:")
+              try:
+                  db.deserialize(data)
+                  db.execute("PRAGMA trusted_schema=OFF")
+                  db.execute("PRAGMA temp_store=MEMORY")
+                  db.execute("PRAGMA query_only=ON")
+                  if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                      raise Stop("sqlite_integrity")
+                  marker = db.execute("SELECT value FROM meta WHERE key='cost_guard_halt'").fetchall()
+                  status = "clear" if not marker else "malformed"
+                  if len(marker) == 1:
+                      try:
+                          obj = json.loads(marker[0][0], object_pairs_hook=unique)
+                          if (type(obj) is dict and set(obj) == {"call_id", "reason", "at"}
+                                  and type(obj["call_id"]) is int and obj["call_id"] > 0
+                                  and obj["reason"] == "pending_zero_cost_receipt"
+                                  and datetime.fromisoformat(obj["at"]).utcoffset() is not None):
+                              status = "present"
+                      except (ValueError, TypeError, Stop):
+                          pass
+                  total, missing, today = db.execute(
+                      "SELECT COUNT(*),COUNT(*)-COUNT(cost),COUNT(CASE WHEN day=? THEN 1 END) FROM calls",
+                      (day,)).fetchone()
+                  digest = hashlib.sha256(b"futureeval-unresolved-calls-v1\0")
+                  unresolved = 0
+                  for row in db.execute("SELECT * FROM calls WHERE status='started' AND cost IS NULL ORDER BY id"):
+                      digest.update(json.dumps(row, ensure_ascii=True, allow_nan=False,
+                                               separators=(",", ":")).encode() + b"\n")
+                      unresolved += 1
+                  allowed = ("started", "completed", "completed_with_failures", "failed")
+                  counts = Counter()
+                  for outcome, count in db.execute("SELECT status, COUNT(*) FROM operations GROUP BY status"):
+                      counts[outcome if outcome in allowed else "other"] += count
+                  return dict(plaintext_sha256=hashlib.sha256(data).hexdigest(), marker=status,
+                              calls_total=total, calls_missing_cost=missing, utc_day=day, utc_calls=today,
+                              restored_unresolved_calls=unresolved, unresolved_row_set_sha256=digest.hexdigest(),
+                              operations=dict(counts))
+              finally:
+                  db.close()
+
+
+          def read_state(token, day, fetch=get):
+              def check_ref():
+                  ref = fetch(REF)
+                  if ref["ref"] != "refs/heads/bot-state" or ref["object"]["sha"] != COMMIT:
+                      raise Stop("branch_changed")
+
+              check_ref()
+              commit = fetch(GIT + "/commits/" + COMMIT)
+              if commit["sha"] != COMMIT or commit["tree"]["sha"] != TREE:
+                  raise Stop("commit_mismatch")
+              tree = fetch(GIT + "/trees/" + TREE)
+              if tree["sha"] != TREE or tree["truncated"] is not False:
+                  raise Stop("tree_mismatch")
+              entries = [r for r in tree["tree"] if r["path"] == "progress.enc"]
+              if (len(entries) != 1 or entries[0]["type"] != "blob" or entries[0]["sha"] != BLOB
+                      or entries[0]["size"] != SIZE):
+                  raise Stop("blob_metadata")
+              blob = fetch(RAW)
+              if len(blob) != SIZE or hashlib.sha1(f"blob {len(blob)}\0".encode() + blob).hexdigest() != BLOB:
+                  raise Stop("blob_bytes")
+              output = state_aggregates(decrypt(blob, token), day)
+              check_ref()
+              return dict(commit=COMMIT, tree=TREE, blob=BLOB, **output)
+
+
+          def classify_filter_drift(*_):
+              return None  # Diagnostic detail deliberately excluded from audit output.
+
+
+          class Inventory:
+              BASE = "https://www.metaculus.com/api"
+
+              def __init__(self, token, fetch):
+                  self.token = token
+                  self.fetch = fetch
+
+              def request(self, method, path, *, params):
+                  if method != "GET" or path != "/posts/":
+                      raise Stop("route")
+                  # Candidate pins no description/CP data. Preserve exactly the same
+                  # filter multiset in continuation validation, including this value.
+                  params["include_descriptions"] = "false"
+                  self.last_request_failure_subtype = "request_failed"
+                  return self.fetch(self.BASE + path + "?" + urlencode(params, doseq=True), self.token)
+
+              def _pagination_failure(self, subtype, *_args, **_kwargs):
+                  raise Stop(subtype)
+
+              def posts(self, project: int, *, statuses: list[str] | None = None) -> list[dict]:
+                  # The feed echoes these response defaults in next URLs. Request them
+                  # explicitly so every continuation still has to match our exact query.
+                  params = {"include_coherence": "false", "include_cp_history": "false",
+                            "include_cp_scores": "false", "include_movements": "false",
+                            "tournaments": project, "include_descriptions": "true", "with_cp": "false", "limit": 100, "offset": 0,
+                            "order_by": "scheduled_close_time"}
+                  if statuses:
+                      params["statuses"] = statuses
+                  posts = []
+                  self.feed_pages = []
+                  self.inventory_failure_subtype = "unknown"
+                  self.inventory_pagination_disposition = "not_started"
+                  seen_offsets = {params["offset"]}
+                  origin = urlsplit(self.BASE)
+                  expected_path = origin.path.rstrip("/") + "/posts/"
+                  boundary = None
+                  for page in range(30):
+                      offset = params["offset"]
+                      try:
+                          data = self.request("GET", "/posts/", params=params)
+                      except Exception:
+                          self.inventory_failure_subtype = self.last_request_failure_subtype
+                          self.inventory_pagination_disposition = (
+                              "response_shape_failed" if self.last_request_failure_subtype == "response_top_level_shape"
+                              else "request_failed")
+                          raise
+                      if not isinstance(data, dict):
+                          self._pagination_failure("response_top_level_shape", "response_shape_failed")
+                      results = data.get("results")
+                      if not isinstance(results, list) or len(results) > 100:
+                          self._pagination_failure("response_results_shape", "response_shape_failed")
+                      if any(not isinstance(post, dict) for post in results):
+                          self._pagination_failure("response_post_shape", "response_shape_failed")
+                      next_url = data.get("next")
+                      has_next = "next" not in data or next_url is not None
+                      if boundary is None:
+                          self.feed_pages.append({"offset": offset, "count": len(results), "has_next": has_next})
+                      elif not has_next or (boundary == "empty" and results):
+                          self._pagination_failure("continuation_offset_invalid")
+                      if boundary is None:
+                          posts.extend(results)
+                      if not has_next:
+                          self.inventory_pagination_disposition = "terminal_no_next"
+                          return posts
+                      if "next" not in data:
+                          self._pagination_failure("continuation_missing")
+                      if not isinstance(next_url, str) or not next_url:
+                          self._pagination_failure("continuation_missing")
+                      try:
+                          continuation = urlsplit(next_url)
+                      except (TypeError, ValueError):
+                          self._pagination_failure("continuation_fragment")
+                      if continuation.fragment:
+                          self._pagination_failure("continuation_fragment")
+                      if not continuation.query:
+                          self._pagination_failure("continuation_query_missing")
+                      if continuation.scheme or continuation.netloc:
+                          if (continuation.scheme.lower() != origin.scheme.lower()
+                                  or continuation.netloc.lower() != origin.netloc.lower()
+                                  or continuation.path != expected_path):
+                              self._pagination_failure("continuation_origin_or_path")
+                      elif continuation.path not in ("", expected_path):
+                          self._pagination_failure("continuation_origin_or_path")
+                      try:
+                          pairs = parse_qsl(continuation.query, keep_blank_values=True, strict_parsing=True)
+                      except (TypeError, ValueError):
+                          self._pagination_failure("continuation_query_syntax")
+                      offsets = [value for key, value in pairs if key == "offset"]
+                      if len(offsets) != 1 or not offsets[0].isdecimal():
+                          self._pagination_failure("continuation_offset_invalid")
+                      expected_filters = []
+                      for key, value in params.items():
+                          if key == "offset":
+                              continue
+                          values = value if isinstance(value, (list, tuple)) else (value,)
+                          expected_filters.extend((str(key), str(item)) for item in values)
+                      actual_filters = [(key, value) for key, value in pairs if key != "offset"]
+                      if sorted(actual_filters) != sorted(expected_filters):
+                          shape = classify_filter_drift(expected_filters, next_url)
+                          self._pagination_failure("continuation_filter_mismatch",
+                              filter_mismatch_shape=shape)
+                      next_offset = int(offsets[0])
+                      if next_offset <= offset or next_offset in seen_offsets:
+                          self._pagination_failure("continuation_repeated_or_nonadvancing")
+                      # CountlessLimitOffsetPagination advertises offset + limit even
+                      # after exhaustion. Never jump over the end of a short page.
+                      if boundary is not None or (len(results) < params["limit"]
+                                                  and next_offset == offset + params["limit"]):
+                          if not posts or next_offset != offset + params["limit"]:
+                              self._pagination_failure("continuation_offset_invalid")
+                          if boundary == "overlap":
+                              if (len(results) != 1 or type(results[0].get("id")) is not int
+                                      or results[0]["id"] != posts[-1]["id"]):
+                                  self._pagination_failure("continuation_offset_invalid")
+                              self.feed_pages[-1]["boundary_checked"] = True
+                              self.inventory_pagination_disposition = "terminal_boundary_checked"
+                              return posts
+                          if boundary is None:
+                              ids = [post.get("id") for post in posts]
+                              if (any(type(i) is not int or i <= 0 for i in ids)
+                                      or len(set(ids)) != len(ids) or len(posts) != offset + len(results)):
+                                  self._pagination_failure("response_post_shape", "response_shape_failed")
+                          # Check for zero rows exactly at N and only the last post
+                          # at N-1. Both probes consume the existing 30-request cap.
+                          boundary = "empty" if results else "overlap"
+                          params["offset"] = len(posts) if results else len(posts) - 1
+                          continue
+                      if next_offset != offset + len(results):
+                          self._pagination_failure("continuation_offset_invalid")
+                      seen_offsets.add(next_offset)
+                      params["offset"] = next_offset
+                      self.inventory_pagination_disposition = "next_validated"
+                  self._pagination_failure("page_limit_exhausted", "page_limit_reached")
+
+
+          def open_inventory(token, now, fetch=get):
+              client = Inventory(token, fetch)
+              user = fetch(client.BASE + "/users/me/", token)
+              if type(user["id"]) is not int or user["id"] != 310267 or user["is_bot"] is not True:
+                  raise Stop("identity_mismatch")
+              posts = client.posts(33121, statuses=["open"])
+              ids, questions, counts = set(), set(), Counter()
+
+              def timestamp(value):
+                  dt = datetime.fromisoformat(value)
+                  if dt.utcoffset() is None:
+                      raise Stop("timestamp")
+                  return dt
+
+              for post in posts:
+                  pid = post["id"]
+                  if type(pid) is not int or pid <= 0 or pid in ids:
+                      raise Stop("post_identity")
+                  ids.add(pid)
+                  q = post.get("question")
+                  if post.get("conditional") is not None or post.get("group_of_questions") is not None or not isinstance(q, dict):
+                      counts["unsupported_post_rows"] += 1
+                      continue
+                  qid = q["id"]
+                  if type(qid) is not int or qid <= 0 or qid in questions:
+                      raise Stop("question_identity")
+                  questions.add(qid)
+                  if q["type"] not in ("binary", "multiple_choice", "numeric", "discrete"):
+                      counts["unsupported_post_rows"] += 1
+                      continue
+                  if q["status"] != "open":
+                      raise Stop("open_filter_conflict")
+                  actual = q.get("actual_close_time")
+                  if actual is not None:
+                      close = timestamp(actual)
+                  else:
+                      close = timestamp(q["scheduled_close_time"])
+                      if post.get("scheduled_close_time") is not None and timestamp(post["scheduled_close_time"]) != close:
+                          raise Stop("close_conflict")
+                  if (post.get("user_permission") == "forecaster"
+                          and timestamp(q["open_time"]) <= now < close):
+                      counts["open_standalone_forecaster_rows"] += 1
+                  else:
+                      counts["not_currently_eligible_rows"] += 1
+              return dict(post_rows=len(posts), counts=dict(counts),
+                          traversal=client.inventory_pagination_disposition, official_roster_verified=False,
+                          forecasts_authorized=False)
+
+
+          def main():
+              parser = argparse.ArgumentParser()
+              parser.add_argument("--execute", action="store_true")
+              args = parser.parse_args()
+              if not args.execute:
+                  parser.error("explicit execution approval required")
+              try:
+                  from cryptography.fernet import Fernet
+                  if not hasattr(sqlite3.Connection, "deserialize"):
+                      raise Stop("sqlite_deserialize_unavailable")
+                  token = os.environ["METACULUS_TOKEN"]
+                  if len(token) < 20:
+                      raise Stop("credential_shape")
+                  now = datetime.now(timezone.utc)
+                  state = read_state(token, now.date().isoformat())
+              except Stop as error:
+                  print(json.dumps({"status": "held", "reason": str(error)}))
+                  return 1
+              except Exception:
+                  print('{"status":"held","reason":"dependency_transport_or_schema"}')
+                  return 1
+              try:
+                  inventory = open_inventory(token, now)
+              except Stop as error:
+                  print(json.dumps(dict(state=state, inventory_status="held", reason=str(error)), sort_keys=True))
+                  return 1
+              except Exception:
+                  print(json.dumps(dict(state=state, inventory_status="held", reason="transport_or_schema"), sort_keys=True))
+                  return 1
+              print(json.dumps(dict(state=state, open_inventory=inventory), sort_keys=True))
+              return 0
+
+
+          if __name__ == "__main__":
+              raise SystemExit(main())
+          AUDIT_PY
+          unset METACULUS_TOKEN
+          if ! test -s "$d/result.json"; then
+            printf 'Audit produced no receipt.\n' >&2
+            exit 1
+          fi
+          # Only the encrypted, sanitized JSON goes into the public summary.
+          openssl cms -encrypt -binary -aes-256-gcm -in "$d/result.json" -outform DER -out "$d/result.cms" "$d/public.pem"
+          {
+            echo 'Encrypted checkpoint/open-inventory audit receipt (no raw state or account data).'
+            echo
+            echo '```text'
+            base64 -w0 "$d/result.cms"
+            echo
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -ne 0 ]; then
+            printf 'Audit held; see encrypted receipt.\n' >&2
+            exit 1
+          fi
